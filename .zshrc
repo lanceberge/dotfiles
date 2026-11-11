@@ -10,7 +10,7 @@ setopt autocd # change dir without typing cd
 setopt PROMPT_SUBST
 
 # History
-setopt INC_APPEND_HISTORY
+SAVEHIST=100000
 setopt SHARE_HISTORY
 setopt HIST_IGNORE_DUPS
 setopt HIST_IGNORE_ALL_DUPS
@@ -23,6 +23,7 @@ DISABLE_AUTOUPDATE=false
 export KEYTIMEOUT=20
 
 bindkey -e # emacs keys
+autoload -U select-word-style && select-word-style bash # more emacs-style M-f, M-b, M-d, etc. in shells
 
 autoload edit-command-line
 zle -N edit-command-line
