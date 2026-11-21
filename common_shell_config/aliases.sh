@@ -58,6 +58,9 @@ alias kqa='kubectl delete all --all -n $(whoami)'
 alias kp='kubectl get po'
 alias kl='kubectl logs'
 alias klf='kubectl logs -f'
+alias kwp='kube_watch_pods'
+alias kx='kube_set_config'
+alias kn='kube_set_default_namespace'
 
 #Maven
 alias mcs='mvn clean install -DskipTests'

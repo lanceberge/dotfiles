@@ -13,3 +13,5 @@ function cd {
 }
 
 [ -n "$EAT_SHELL_INTEGRATION_DIR" ] && source "$EAT_SHELL_INTEGRATION_DIR/bash"
+
+_set_kubeconfig

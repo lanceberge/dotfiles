@@ -59,3 +59,5 @@ bindkey '^W' kill-region
 source <(fzf --zsh)
 
 [ -n "$EAT_SHELL_INTEGRATION_DIR" ] && source "$EAT_SHELL_INTEGRATION_DIR/zsh"
+
+_set_kubeconfig

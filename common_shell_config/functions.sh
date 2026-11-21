@@ -133,7 +133,7 @@ function copy() {
 function _set_kubeconfig() {
     [ -d "$HOME/.kube" ] || return 0
     local configs
-    configs="$(find "$HOME/.kube" -type f -print -maxdepth 1 | command paste -sd ':' -)" || return
+    configs="$(find "$HOME/.kube" -type f -print -maxdepth 1 | sort | command paste -sd ':' -)" || return
     if [ -n "$configs" ]; then
         export KUBECONFIG="$configs"
     fi
@@ -188,30 +188,57 @@ function _read_numbered_result() {
     REPLY="$choice"
 }
 
-# With no argument, list contexts and read a name or number from stdin.
-function kx() {
+function _read_result() {
+    if [ "$#" -ne 3 ] || ! command -v fzf >/dev/null 2>&1; then
+        _read_numbered_result "$@"
+        return
+    fi
+
+    local results="$1" label="$2" command_name="$3"
+    REPLY=
+    [ -n "$results" ] || {
+        printf '%s: no %s available\n' "$command_name" "$label" >&2
+        return 1
+    }
+
+    REPLY="$(printf '%s\n' "$results" | fzf --prompt "$label: ")" || {
+        REPLY=
+        return 0
+    }
+}
+
+# With no argument, select a context from the available contexts.
+function kube_set_config() {
     [ "$#" -le 1 ] || {
-        printf 'Usage: kx [context]\n' >&2
+        printf 'Usage: kube_set_config [context]\n' >&2
         return 2
     }
     _set_kubeconfig || return
     local contexts REPLY
     contexts="$(kubectl config get-contexts -o name)" || return
-    _read_numbered_result "$contexts" context kx "$@" || return
+    _read_result "$contexts" context kube_set_config "$@" || return
     [ -n "$REPLY" ] || return 0
     kubectl config use-context "$REPLY"
 }
 
-# similar interface to kx but for setting the current namespace
-function set_ns() {
+# Select the default namespace for the current context.
+function kube_set_default_namespace() {
     [ "$#" -le 1 ] || {
-        printf 'Usage: set_ns [namespace]\n' >&2
+        printf 'Usage: kube_set_default_namespace [namespace]\n' >&2
         return 2
     }
     _set_kubeconfig || return
     local namespaces REPLY
     namespaces="$(kubectl get namespaces --no-headers -o custom-columns=:metadata.name)" || return
-    _read_numbered_result "$namespaces" namespace set_ns "$@" || return
+    _read_result "$namespaces" namespace kube_set_default_namespace "$@" || return
     [ -n "$REPLY" ] || return 0
     kubectl config set-context --current --namespace="$REPLY"
+}
+
+function kube_watch_pods() {
+    if [ "$#" -eq 0 ]; then
+        watch kubectl get pods
+    else
+        watch "kubectl get pods | grep $1"
+    fi
 }
