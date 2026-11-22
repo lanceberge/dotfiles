@@ -2,4 +2,4 @@
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-exec python3 "$script_dir/go_linter.py"
+exec python3 "$script_dir/go_linter.py" "$@"

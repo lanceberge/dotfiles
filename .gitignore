@@ -9,3 +9,4 @@ bin/phpactor
 zsh_config/zsh-local.sh
 bash_config/bash-local.sh
 common_shell_config/common-local.sh
+__pycache__/

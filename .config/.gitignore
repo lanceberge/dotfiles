@@ -34,9 +34,13 @@
 !kanata/
 !kanata/kanata.kbd
 !codex/
+!codex/config.toml
 !codex/hooks.json
 !codex/rules
 !codex/rules/default.rules
+!codex/skills/
+!codex/skills/autopilot*/
+!codex/skills/autopilot*/**
 !eca/
 !eca/config.json
 !pi/
