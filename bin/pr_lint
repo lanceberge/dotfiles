@@ -1,19 +1,46 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-  echo "usage: pr_lint (run from a project root)"
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+
+if [[ ${1:-} == cleanup && $# -eq 1 ]]; then
+  if [[ -f go.mod ]]; then
+    rm -f -- .user-local/go-linter-baseline.json
+  fi
   exit 0
 fi
-if (( $# > 0 )); then
-  echo "pr_lint: no arguments expected" >&2
-  exit 2
+
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+  echo "usage: pr_lint [--jobs names] [--json|setup|cleanup]"
+  exit 0
 fi
 
-script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if [[ -f go.mod ]]; then
-  exec "$script_dir/linters/go_linter.sh"
+  exec "$script_dir/linters/go_linter.sh" "$@"
 fi
 
-echo "pr_lint: unsupported project root (expected go.mod)" >&2
-exit 2
+json=false
+while (( $# )); do
+  case "$1" in
+    --json) json=true ;;
+    --jobs)
+      shift
+      if (( $# == 0 )); then
+        echo "pr_lint: --jobs requires a value" >&2
+        exit 2
+      fi
+      ;;
+    setup) ;;
+    *)
+      echo "pr_lint: unrecognized argument: $1" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+if [[ $json == true ]]; then
+  printf '{"status":"unavailable","jobs":{},"warnings":[]}\n'
+else
+  echo "lint unavailable: no configured adapter for this project"
+fi
