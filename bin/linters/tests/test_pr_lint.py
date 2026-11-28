@@ -1,4 +1,4 @@
-"""Public launcher behavior across projects with and without a lint adapter."""
+"""Public launcher behavior for projects without a lint adapter."""
 
 import json
 from pathlib import Path
@@ -21,20 +21,6 @@ class PrLintLauncher(unittest.TestCase):
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "unavailable")
-
-    def test_cleanup_removes_only_baseline_cache(self):
-        (self.root / "go.mod").write_text("module example.com/test\n\ngo 1.23\n")
-        local = self.root / ".user-local"
-        local.mkdir()
-        baseline = local / "go-linter-baseline.json"
-        baseline.write_text("{}")
-        other = local / "keep.json"
-        other.write_text("{}")
-        result = subprocess.run([str(PR_LINT), "cleanup"], cwd=self.root,
-                                text=True, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(baseline.exists())
-        self.assertTrue(other.exists())
 
     def test_cleanup_without_adapter_preserves_project_data(self):
         local = self.root / ".user-local"

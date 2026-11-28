@@ -418,13 +418,8 @@ def coverage_warnings(old, new):
 
 
 def main():
-    if sys.argv[1:] == ["setup"]:
-        try:
-            return setup()
-        except (LintError, OSError) as error:
-            print(f"go_linter.py: {error}", file=sys.stderr)
-            return 1
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Commands: setup, cleanup")
+    parser.add_argument("command", nargs="?", choices=["setup", "cleanup"])
     parser.add_argument("--jobs", help="Comma-separated job names: " + ", ".join(JOBS) + "; omitted runs all")
     parser.add_argument("--json", action="store_true", help="Emit normalized JSON measurements and warnings")
     args = parser.parse_args()
@@ -432,6 +427,16 @@ def main():
     unknown = jobs - set(JOBS)
     if unknown:
         parser.error("unknown jobs: " + ", ".join(sorted(unknown)))
+    if args.command == "cleanup":
+        if Path("go.mod").is_file():
+            CACHE.unlink(missing_ok=True)
+        return 0
+    if args.command == "setup":
+        try:
+            return setup()
+        except (LintError, OSError) as error:
+            print(f"go_linter.py: {error}", file=sys.stderr)
+            return 1
     if not Path("go.mod").is_file():
         print("go_linter.py: run from a Go module root", file=sys.stderr)
         return 2
