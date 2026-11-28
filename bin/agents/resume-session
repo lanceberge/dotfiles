@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Open the chosen conversation on a terminal the user can interact with.
+set -euo pipefail
+
+if [[ $# != 3 ]]; then
+    echo 'Usage: resume-session {claude|codex} SESSION_ID WORKING_DIRECTORY' >&2
+    exit 2
+fi
+client=$1
+id=$2
+case $client in
+    claude) action=--resume; config_var=CLAUDE_CONFIG_DIR ;;
+    codex)  action=resume;   config_var=CODEX_HOME ;;
+    *) echo "Unknown client: $client" >&2; exit 2 ;;
+esac
+if [[ ! $id =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]; then
+    echo 'Expected a full session UUID from search-sessions.' >&2
+    exit 2
+fi
+cd -- "$3"
+
+# The terminal may be launched by Emacs or tmux, with its own environment.
+launch=(env -C "$PWD" -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u GHOSTEL_LLM_BUFFER_NAME)
+if [[ -n ${!config_var:-} ]]; then
+    launch+=("$config_var=${!config_var}")
+fi
+launch+=("$client" "$action" "$id")
+
+if [[ ${INSIDE_EMACS:-} == *ghostel* || -n ${GHOSTEL_LLM_BUFFER_NAME:-} ]]; then
+    # JSON string quoting also produces Lisp string literals for these arguments.
+    expression=$(jq -nr --arg dir "$PWD" --arg name "*$client resume ${id:0:8}*" --args '
+        "(progn (require (quote ghostel))
+           (let ((buf (generate-new-buffer \($name | tojson))))
+             (with-current-buffer buf
+               (setq default-directory (file-name-as-directory \($dir | tojson))))
+             (ghostel-exec buf \"/usr/bin/env\" (list \($ARGS.positional | map(tojson) | join(" "))))
+             (pop-to-buffer-same-window buf)
+             (buffer-name buf)))"' -- "${launch[@]:1}")
+    exec emacsclient --eval "$expression"
+elif [[ -n ${TMUX:-} ]]; then
+    exec tmux new-window -c "$PWD" "${launch[@]}"
+elif [[ -n ${WAYLAND_DISPLAY:-}${DISPLAY:-} ]]; then
+    exec xdg-terminal-exec -- "${launch[@]}"
+fi
+
+printf 'No interactive terminal launcher found. Run in your terminal:\n  cd %q && %q %q %q\n' \
+    "$PWD" "$client" "$action" "$id" >&2
+exit 1
