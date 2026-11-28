@@ -173,6 +173,37 @@ class GoLintRepository(unittest.TestCase):
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
+    def test_launcher_routes_mixed_jobs_and_merges_findings(self):
+        (self.root / "main.go").write_text("package main\n// new note\n")
+        package = self.root / "editor"
+        package.mkdir()
+        (package / "demo.el").touch()
+        client = self.root / "emacsclient"
+        client.write_text("#!/bin/sh\necho differs\n")
+        client.chmod(0o755)
+        result = subprocess.run([str(PR_LINT), "--json", "--jobs", "comments,format"],
+                                cwd=self.root, text=True, capture_output=True,
+                                env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(set(report["jobs"]), {"comments", "format"})
+        self.assertEqual([item["path"] for item in report["warnings"]],
+                         ["editor/demo.el", "main.go"])
+        self.assertTrue(report["baseline_revision"])
+
+    def test_cleanup_removes_only_baseline_cache(self):
+        local = self.root / ".user-local"
+        local.mkdir()
+        baseline = local / "go-linter-baseline.json"
+        baseline.write_text("{}")
+        other = local / "keep.json"
+        other.write_text("{}")
+        result = subprocess.run([str(PR_LINT), "cleanup"], cwd=self.root,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(baseline.exists())
+        self.assertTrue(other.exists())
+
     def test_baseline_cache_tracks_mainline_revision(self):
         first = self.lint()
         self.assertEqual(first.returncode, 0, first.stderr + first.stdout)
