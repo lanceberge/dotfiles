@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Find matching conversations in one client's local transcript store."""
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import UUID
+
+
+def records(path):
+    with path.open("rb") as stream:
+        for line in stream:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue  # An active session can end in a partial record.
+            if isinstance(record, dict):
+                yield record
+
+
+def message_text(message):
+    content = message.get("content", [])
+    if isinstance(content, str):
+        return content
+    return " ".join(
+        block["text"] for block in content
+        if block.get("type") in ("text", "input_text", "output_text")
+        and isinstance(block.get("text"), str)
+    )
+
+
+def claude_messages(rows):
+    for row in rows:
+        if row.get("isSidechain") or row.get("isMeta"):
+            continue
+        if row.get("type") in ("user", "assistant"):
+            yield row["type"], message_text(row["message"]), row.get("cwd")
+        elif row.get("type") in ("custom-title", "ai-title"):
+            yield "title", row.get("customTitle") or row.get("aiTitle", ""), None
+
+
+def codex_messages(rows):
+    for row in rows:
+        payload = row.get("payload", {})
+        if row.get("type") == "session_meta":
+            source = payload.get("source")
+            if (isinstance(source, dict) and "subagent" in source) or payload.get("thread_source") == "subagent":
+                return
+            yield "cwd", "", payload.get("cwd")
+        elif row.get("type") == "event_msg" and payload.get("type") == "user_message":
+            yield "user", payload.get("message", ""), None
+        elif row.get("type") == "response_item" and payload.get("type") == "message":
+            if payload.get("role") in ("user", "assistant"):
+                value = message_text(payload)
+                if not value.startswith(("# AGENTS.md instructions", "<environment_context>", "<skill>", "<subagent_notification>")):
+                    yield payload["role"], value, None
+
+
+def snippet(value, offset=0):
+    start = max(0, offset - 60)
+    end = start + 200
+    return ("…" if start else "") + value[start:end] + ("…" if end < len(value) else "")
+
+
+def match(path, session_id, messages, title, query):
+    cwd = first_prompt = evidence = ""
+    for role, value, directory in messages(records(path)):
+        cwd = cwd or directory or ""
+        if not value:
+            continue
+        if role == "title":
+            title = value
+            continue
+        if not first_prompt and role == "user":
+            first_prompt = snippet(" ".join(value.split()))
+        if query and not evidence:
+            value = " ".join(value.split())
+            offset = value.casefold().find(query)
+            if offset >= 0:
+                evidence = snippet(value, offset)
+    if not first_prompt or not cwd:
+        return None
+    updated = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+    fields = (title, cwd, session_id, updated)
+    if query and not evidence and not any(query in field.casefold() for field in fields):
+        return None
+    return dict(id=session_id, cwd=cwd, updated=updated, title=snippet(title),
+                excerpt=evidence or first_prompt, transcript=str(path))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("client", choices=("claude", "codex"))
+    parser.add_argument("query", nargs="?", default="", help="case-insensitive literal phrase")
+    parser.add_argument("--exclude", required=True, help="ID of the session requesting the search")
+    parser.add_argument("--limit", type=int, default=8)
+    args = parser.parse_args()
+    if args.limit < 1:
+        parser.error("--limit must be positive")
+
+    titles = {}
+    if args.client == "codex":
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        root = home / "sessions"
+        paths = root.rglob("rollout-*.jsonl")
+        messages = codex_messages
+        index = home / "session_index.jsonl"
+        if index.is_file():
+            titles = {row["id"]: row["thread_name"] for row in records(index)
+                      if row.get("id") and row.get("thread_name")}
+    else:
+        root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+        paths = root.glob("*/*.jsonl")
+        messages = claude_messages
+    if not root.is_dir():
+        parser.exit(1, f"Session store unavailable: {root}\n")
+
+    results = []
+    for path in paths:
+        session_id = path.stem[-36:] if args.client == "codex" else path.stem
+        try:
+            session_id = str(UUID(session_id))
+        except ValueError:
+            continue
+        if session_id == args.exclude:
+            continue
+        try:
+            result = match(path, session_id, messages, titles.get(session_id, ""), args.query.casefold())
+        except FileNotFoundError:
+            continue  # A session can be moved while searching.
+        if result:
+            results.append(result)
+    results.sort(key=lambda result: (result["updated"], result["id"]), reverse=True)
+    for result in results[:args.limit]:
+        print(json.dumps(result, ensure_ascii=False))
+    if len(results) > args.limit:
+        print(f"Showing newest {args.limit} of {len(results)} matches.", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
