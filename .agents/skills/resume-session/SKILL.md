@@ -1,5 +1,5 @@
 ---
-name: resume
+name: resume-session
 description: Find a previous conversation and reopen it in the current client.
 argument-hint: "[topic, project, time, or session ID]"
 disable-model-invocation: true

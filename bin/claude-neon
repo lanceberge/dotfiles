@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -eu
+
+key_file="$HOME/secrets/neon_key"
+if [[ ${1:-} == --prompt-key ]]; then
+    shift
+    if [[ ! -t 0 ]]; then
+        printf 'Run claude-neon --prompt-key in an interactive terminal.\n' >&2
+        exit 1
+    fi
+    unset AI_GATEWAY_API_KEY
+elif [[ -z ${AI_GATEWAY_API_KEY:-} && -r $key_file ]]; then
+    AI_GATEWAY_API_KEY=$(<"$key_file")
+fi
+if [[ -z ${AI_GATEWAY_API_KEY:-} && -t 0 ]]; then
+    IFS= read -rsp 'Vercel AI Gateway key (hidden): ' AI_GATEWAY_API_KEY
+    printf '\n' >&2
+fi
+if [[ -z ${AI_GATEWAY_API_KEY:-} ]]; then
+    printf 'Set AI_GATEWAY_API_KEY or put your Vercel AI Gateway key in %s.\n' "$key_file" >&2
+    exit 1
+fi
+
+export ANTHROPIC_BASE_URL='https://ai-gateway.vercel.sh/claude-code'
+export ANTHROPIC_API_KEY=''
+export ANTHROPIC_AUTH_TOKEN="$AI_GATEWAY_API_KEY"
+export ANTHROPIC_MODEL='claude-code/google/gemini-4-neon[1m]'
+export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
+exec claude "$@"

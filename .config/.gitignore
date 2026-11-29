@@ -41,6 +41,8 @@
 !codex/skills/
 !codex/skills/autopilot*/
 !codex/skills/autopilot*/**
+!codex/skills/ballmer-peak/
+!codex/skills/ballmer-peak/**
 !eca/
 !eca/config.json
 !pi/
