@@ -67,3 +67,4 @@ tr = ["tag", "list", "--sort", "author-date-"]
 wu = ["workspace", "update-stale"]
 
 filelog = ["log", "-r", 'files("$1")']
+ii = ["--ignore-immutable"]
