@@ -22,6 +22,10 @@
         "hooks": [
           {
             "type": "command",
+            "command": "$HOME/dotfiles/bin/agents/stop_hook.sh"
+          },
+          {
+            "type": "command",
             "command": "$HOME/dotfiles/bin/agents/agent-notify Claude"
           },
           {
