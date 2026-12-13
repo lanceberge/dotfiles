@@ -177,16 +177,12 @@ class GoLintRepository(unittest.TestCase):
         (self.root / "main.go").write_text("package main\n// new note\n")
         package = self.root / "editor"
         package.mkdir()
-        (package / "demo.el").touch()
-        client = self.root / "emacsclient"
-        client.write_text("#!/bin/sh\necho differs\n")
-        client.chmod(0o755)
-        result = subprocess.run([str(PR_LINT), "--json", "--jobs", "comments,format"],
-                                cwd=self.root, text=True, capture_output=True,
-                                env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}"})
+        (package / "demo.el").write_text('(declare-function x "lib")\n(defun +load () (require \'lib))\n')
+        result = subprocess.run([str(PR_LINT), "--json", "--jobs", "comments,declarations"],
+                                cwd=self.root, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
-        self.assertEqual(set(report["jobs"]), {"comments", "format"})
+        self.assertEqual(set(report["jobs"]), {"comments", "declarations"})
         self.assertEqual([item["path"] for item in report["warnings"]],
                          ["editor/demo.el", "main.go"])
         self.assertTrue(report["baseline_revision"])

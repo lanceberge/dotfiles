@@ -4,16 +4,23 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 
 from linters import elisp_linter, go_linter
+from linters.rules import in_repo, on_file, run_command, when_file
 
 
-TOOLS = {
-    "Go": (go_linter, lambda: Path("go.mod").is_file()),
-    "Emacs Lisp": (elisp_linter, elisp_linter.project_files),
+RULES = {
+    # Run a project adapter once when a file matches. ./ anchors a root file.
+    "Go": when_file("./go.mod", go_linter),
+    "Emacs Lisp": when_file("*.el", elisp_linter),
+
+    # on_file runs on all matching project files.
+    # Command rules use their key as the --jobs name. on_file appends an absolute path.
+    # "ruff": on_file("*.py", "ruff", "check"),
+    # "check": in_repo("~/projects/example", "make", "check"),
+    # "shellcheck": in_repo("~/dotfiles", on_file("bin/*.sh", "shellcheck")),
 }
 
 
@@ -24,9 +31,8 @@ def collect_report(command, report):
     data = json.loads(result.stdout)
     report["jobs"].update(data["jobs"])
     report["warnings"].extend(data["warnings"])
-    for key in ("baseline_revision", "formatted"):
-        if key in data:
-            report[key] = data[key]
+    if "baseline_revision" in data:
+        report["baseline_revision"] = data["baseline_revision"]
     errors = data.get("errors", [])
     if result.returncode and not errors:
         errors = [result.stderr.strip() or f"lint tool exited with status {result.returncode}"]
@@ -37,42 +43,49 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", choices=["setup", "cleanup"])
     parser.add_argument("--jobs", help="Comma-separated jobs: " + ", ".join(
-        job for tool, _ in TOOLS.values() for job in tool.JOBS))
-    parser.add_argument("--format", action="store_true", help="Apply Emacs Lisp formatting")
+        job for name, rule in RULES.items() for job in rule.jobs(name)))
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
     # Each cleanup command already limits itself to the project data it owns.
     if args.command == "cleanup":
-        codes = [subprocess.run([sys.executable, tool.__file__, "cleanup"]).returncode
-                 for tool, _ in TOOLS.values()]
+        codes = [subprocess.run([sys.executable, rule.adapter.__file__, "cleanup"]).returncode
+                 for rule in RULES.values() if rule.adapter and rule.applies_here()]
         return int(any(codes))
 
     requested = set(args.jobs.split(",")) if args.jobs else set()
-    if args.format and requested:
-        requested.add("format")
     active = {}
     errors = []
-    for language, (tool, detect) in TOOLS.items():
+    for language, rule in RULES.items():
         try:
-            if detect():
-                active[language] = tool
+            if targets := rule.targets():
+                active[language] = (rule, targets)
         except (OSError, RuntimeError) as error:
             errors.append(f"{language}: {error}")
 
     if len(active) == 1 and not errors:
-        tool, = active.values()
-        os.execv(sys.executable, [sys.executable, tool.__file__, *sys.argv[1:]])
+        (rule, _), = active.values()
+        if tool := rule.adapter:
+            os.execv(sys.executable, [sys.executable, tool.__file__, *sys.argv[1:]])
 
-    available = {job for tool in active.values() for job in tool.JOBS}
+    available = {job for name, (rule, _) in active.items()
+                 for job in rule.jobs(name)}
     if active and not errors:
         if unknown := requested - available:
             parser.error("unknown jobs: " + ", ".join(sorted(unknown)))
-        if args.format and "format" not in available:
-            parser.error("--format requires a project with a formatter")
 
     report = {"status": "ok" if active else "unavailable", "jobs": {}, "warnings": []}
-    for language, tool in active.items():
+    for language, (rule, targets) in active.items():
+        tool = rule.adapter
+        if not tool:
+            if not args.command and (not requested or language in requested):
+                try:
+                    failures = run_command(rule, targets, args.json)
+                    report["jobs"][language] = len(failures)
+                    errors.extend(f"{language}: {failure}" for failure in failures)
+                except OSError as error:
+                    errors.append(f"{language}: {error}")
+            continue
         jobs = [job for job in tool.JOBS if not requested or job in requested]
         if not jobs:
             continue
@@ -81,8 +94,6 @@ def main():
             command.append(args.command)
         if requested:
             command.extend(["--jobs", ",".join(jobs)])
-        if args.format and "format" in jobs:
-            command.append("--format")
         try:
             if args.json and not args.command:
                 errors.extend(f"{language}: {error}" for error in collect_report(command, report))
