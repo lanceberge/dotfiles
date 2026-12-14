@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 path_dirs=(
+    "opt/homebrew/bin"
     "${XDG_CONFIG_HOME:-$HOME/.config}/composer/vendor/bin"
     "$HOME/.local/bin"
     "$HOME/go/bin"

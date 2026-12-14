@@ -23,8 +23,15 @@ clones:
 	git clone git@github.com:lanceberge/secrets.git ~/code/secrets
 
 
+.PHONY: agent-symlinks
+agent-symlinks:
+	ln -sfn ../../agents/AGENTS.md ~/dotfiles/.config/codex/AGENTS.md
+	mkdir -p ~/.claude
+	ln -sfn ~/dotfiles/agents/AGENTS.md ~/.claude/CLAUDE.md
+
+
 # TODO use GNU stow
-symlinks:
+symlinks: agent-symlinks
 	ln -sf ~/dotfiles/.zshrc ~/.zshrc
 	ln -sf ~/dotfiles/.gitconfig ~/.gitconfig
 	ln -sf ~/dotfiles/.bashrc ~/.bashrc
@@ -37,7 +44,6 @@ symlinks:
 	ln -sf ~/dotfiles/.claude/settings.json ~/.claude/settings.json
 	ln -sf ~/dotfiles/.claude/hooks ~/.claude/hooks
 	mkdir -p ~/.config && ln -sfn ~/dotfiles/.config/jj ~/.config/jj
-	mkdir -p ~/.claude
 	rm -rf ~/.claude/skills
 	ln -s ~/dotfiles/.agents/skills ~/.claude/skills
 	mkdir -p ~/.agents/skills && ln -sfn ~/dotfiles/.agents/skills/trace ~/.agents/skills/trace

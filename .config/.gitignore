@@ -34,6 +34,7 @@
 !kanata/
 !kanata/kanata.kbd
 !codex/
+!codex/AGENTS.md
 !codex/hooks.json
 !codex/rules
 !codex/rules/default.rules
