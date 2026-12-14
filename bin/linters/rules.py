@@ -10,17 +10,33 @@ from types import ModuleType
 
 
 @dataclass(frozen=True)
+class RepoRule:
+    root: Path
+    jj_diff: bool
+
+
+@dataclass(frozen=True)
 class Rule:
     command: tuple = ()
     pattern: str | tuple[str, ...] | None = None
     repo: Path | None = None
     adapter: ModuleType | None = None
+    jobs: tuple[str, ...] | None = None
 
     def applies_here(self):
         return self.repo is None or self.repo == Path.cwd()
 
-    def jobs(self, name):
+    def available_jobs(self, name):
         return self.adapter.JOBS if self.adapter else (name,)
+
+    def selected_jobs(self, name, requested, fix):
+        available = self.available_jobs(name)
+        if requested:
+            return [job for job in available if job in requested]
+        defaults = getattr(self.adapter, "FIX_JOBS" if fix else "DEFAULT_JOBS", available)
+        if self.jobs is None:
+            return defaults
+        return [job for job in defaults if job in self.jobs]
 
     def targets(self):
         if not self.applies_here():
@@ -33,15 +49,15 @@ class Rule:
             return [path] if path.is_file() and not path.is_symlink() else []
         patterns = (self.pattern,) if isinstance(self.pattern, str) else self.pattern
         return [path for path in project_files()
-                if any(fnmatchcase(str(path) if "/" in pat else path.name, pat.removeprefix("./"))
-                       for pat in patterns)]
+                if any(path.full_match(pat.removeprefix("./")) if "/" in pat
+                       else fnmatchcase(path.name, pat) for pat in patterns)]
 
 
 @cache
 def project_files():
     result = subprocess.run(
-        ["rg", "--files", "--null", "--hidden", "--no-require-git",
-         "--glob", "!{.git,.jj,node_modules,.venv,elpaca,var}"], capture_output=True)
+        ["rg", "--no-config", "--files", "--null", "--hidden", "--no-require-git",
+         "--glob", "!{.git,.jj,.user-local,node_modules,.venv,elpaca,var}"], capture_output=True)
     if result.returncode not in (0, 1):
         raise RuntimeError(result.stderr.decode(errors="replace").strip())
     return sorted(Path(os.fsdecode(name)) for name in result.stdout.split(b"\0")
@@ -52,8 +68,16 @@ def on_file(pattern, *command):
     return Rule(command=command, pattern=pattern)
 
 
-def when_file(pattern, adapter):
-    return Rule(pattern=pattern, adapter=adapter)
+def when_file(pattern, adapter, *, jobs=None):
+    if jobs is not None:
+        jobs = (jobs,) if isinstance(jobs, str) else tuple(jobs)
+        if unknown := set(jobs) - adapter.JOBS.keys():
+            raise ValueError(f"Unknown jobs for {adapter.__name__}: {', '.join(sorted(unknown))}")
+    return Rule(pattern=pattern, adapter=adapter, jobs=jobs)
+
+
+def when_repo(repo, *, jj_diff=False):
+    return RepoRule(Path(repo).expanduser().resolve(), jj_diff)
 
 
 def in_repo(repo, command, *args):
@@ -61,13 +85,14 @@ def in_repo(repo, command, *args):
     return replace(rule, repo=Path(repo).expanduser().resolve())
 
 
-def run_command(rule, targets, json_output):
+def run_command(rule, targets):
     errors = []
     for path in targets:
         argv = rule.command if path is None else [*rule.command, path.absolute()]
-        result = subprocess.run(argv, capture_output=json_output, text=True)
+        result = subprocess.run(argv, capture_output=True, text=True)
         if result.returncode:
             label = path or argv[0]
             detail = (result.stderr or result.stdout or "").strip()
             errors.append(f"{label} exited with status {result.returncode} {detail}".rstrip())
-    return errors
+    if errors:
+        raise RuntimeError("\n".join(errors))

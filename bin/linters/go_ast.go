@@ -1,6 +1,6 @@
 //go:build ignore
 
-// Read Go source from JSON and return normalized function and comment measurements.
+// Measure the supplied Go files.
 package main
 
 import (
@@ -13,39 +13,34 @@ import (
 	"go/scanner"
 	"go/token"
 	"os"
-	"sort"
 	"strings"
 )
 
-type input struct {
-	Files map[string]string `json:"files"`
-}
-
 type function struct {
-	Name       string `json:"name"`
+	Name       string `json:"symbol"`
 	Line       int    `json:"line"`
-	End        int    `json:"end"`
+	End        int    `json:"end_line"`
 	Cyclomatic int    `json:"cyclomatic"`
 	Cognitive  int    `json:"cognitive"`
 }
 
 type comment struct {
-	Line   int    `json:"line"`
-	Text   string `json:"text"`
-	Exempt bool   `json:"exempt"`
+	Line   int `json:"line"`
+	Column int `json:"column"`
+	End    int `json:"end_line"`
 }
 
 type file struct {
-	Path       string     `json:"path"`
+	Error      string     `json:"error,omitempty"`
 	Difficulty float64    `json:"difficulty"`
 	Functions  []function `json:"functions"`
 	Comments   []comment  `json:"comments"`
 }
 
-func halsteadDifficulty(source string) float64 {
+func halsteadDifficulty(source []byte) float64 {
 	files := token.NewFileSet()
 	var lexer scanner.Scanner
-	lexer.Init(files.AddFile("", files.Base(), len(source)), []byte(source), nil, scanner.ScanComments)
+	lexer.Init(files.AddFile("", files.Base(), len(source)), source, nil, scanner.ScanComments)
 	operators, operands := map[string]bool{}, map[string]bool{}
 	operandCount := 0
 	for {
@@ -67,10 +62,6 @@ func halsteadDifficulty(source string) float64 {
 		return 0
 	}
 	return float64(len(operators)) / 2 * float64(operandCount) / float64(len(operands))
-}
-
-type output struct {
-	Files []file `json:"files"`
 }
 
 type cognitiveVisitor struct {
@@ -170,13 +161,36 @@ func directive(text string) bool {
 		strings.HasPrefix(text, "// #cgo ")
 }
 
-func measure(path, source string) (file, error) {
-	fset := token.NewFileSet()
-	tree, err := parser.ParseFile(fset, path, source, parser.ParseComments|parser.AllErrors)
+func measure(path string) (file, error) {
+	source, err := os.ReadFile(path)
 	if err != nil {
 		return file{}, err
 	}
-	result := file{Path: path, Difficulty: halsteadDifficulty(source), Functions: []function{}, Comments: []comment{}}
+	fset := token.NewFileSet()
+	tree, err := parser.ParseFile(fset, path, source, parser.ParseComments|parser.AllErrors|parser.SkipObjectResolution)
+	if err != nil {
+		return file{}, err
+	}
+	result := file{Functions: []function{}, Comments: []comment{}}
+	docs := exportedDocs(tree)
+	for _, group := range tree.Comments {
+		if docs[group.Pos()] {
+			continue
+		}
+		for _, node := range group.List {
+			if directive(node.Text) {
+				continue
+			}
+			start := fset.PositionFor(node.Pos(), false)
+			result.Comments = append(result.Comments, comment{
+				Line: start.Line, Column: start.Column, End: fset.PositionFor(node.End(), false).Line,
+			})
+		}
+	}
+	if strings.HasSuffix(path, "_test.go") {
+		return result, nil
+	}
+	result.Difficulty = halsteadDifficulty(source)
 	for _, decl := range tree.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Body == nil {
@@ -192,45 +206,27 @@ func measure(path, source string) (file, error) {
 		}
 		cyclomatic, cognitive := complexity(fn.Body)
 		result.Functions = append(result.Functions, function{
-			Name: name, Line: fset.Position(fn.Pos()).Line,
-			End:        fset.Position(fn.End()).Line,
+			Name: name, Line: fset.PositionFor(fn.Pos(), false).Line,
+			End:        fset.PositionFor(fn.End(), false).Line,
 			Cyclomatic: cyclomatic, Cognitive: cognitive,
 		})
-	}
-	docs := exportedDocs(tree)
-	for _, group := range tree.Comments {
-		for _, node := range group.List {
-			start := fset.Position(node.Pos()).Line
-			for offset, text := range strings.Split(node.Text, "\n") {
-				result.Comments = append(result.Comments, comment{
-					Line: start + offset, Text: text,
-					Exempt: docs[group.Pos()] || directive(text),
-				})
-			}
-		}
 	}
 	return result, nil
 }
 
 func main() {
-	var request input
-	if err := json.NewDecoder(os.Stdin).Decode(&request); err != nil {
+	var paths []string
+	if err := json.NewDecoder(os.Stdin).Decode(&paths); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	paths := make([]string, 0, len(request.Files))
-	for path := range request.Files {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	result := output{Files: []file{}}
+	result := make(map[string]file)
 	for _, path := range paths {
-		measured, err := measure(path, request.Files[path])
+		measured, err := measure(path)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			measured.Error = err.Error()
 		}
-		result.Files = append(result.Files, measured)
+		result[path] = measured
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		fmt.Fprintln(os.Stderr, err)

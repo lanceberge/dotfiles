@@ -10,20 +10,26 @@ Accept one `issue_ref` and unabridged `issue_body`. Use one implementer for the 
 
 ## Checks
 
-From the project root, run `~/dotfiles/bin/pr_lint --json` before implementation. Preserve its report as the initial measurement. This run has no implementer response and consumes **zero** lint iterations. If the report says `status: unavailable`, record `lint unavailable`, then find and run the project's documented checks after implementation. Continue to review with their results.
+Run this pipeline from the project root on every pass. Let `pr_lint` select the jobs and feedback scope.
 
-If the launcher reports a missing tool, run its exact setup command and retry the same invocation. Setup and retry consume no lint iteration. If setup fails or the error recurs, record the error and incomplete jobs; a configured adapter failure is not `lint unavailable`.
+```sh
+~/dotfiles/bin/pr_lint --json | ~/dotfiles/bin/lint_feedback
+```
+
+Check the diff for causality before fixing anything. Leave unrelated findings alone. A failed diff is an error. Never silently widen the scope.
+
+Keep the full JSON local if needed. Pass only the formatter's output to agents. It groups repeated diagnostics and suggestions, preserves paths and ranges, and reports execution errors even outside the diff. Send each suggestion once. Pass a clean or unavailable result in one line. Do not send raw JSON, passing measurements, or previous rounds of feedback.
+
+If lint is unavailable, run the project's documented checks after implementation and report their results. If a job requests setup, run the exact setup command and retry the original check. Record failed jobs and keep findings from successful jobs. Findings are advisory. Run checks without `--fix` so lint never edits unrelated files.
 
 ## Feedback loop
 
-Give the implementer the full issue and initial report or check status, then request an implementation. Where an adapter applies, run affected jobs after edits with `~/dotfiles/bin/pr_lint --json --jobs <comma-separated names>`. A passing job may be skipped when an edit cannot affect it; rerun jobs affected by later edits. Pass every warning and the launcher's exact suggestion to the implementer.
+Give the implementer the complete issue and request implementation. After edits, rerun the pipeline and pass its compact feedback to the implementer.
 
-One lint iteration is **one lint run followed by the implementer's response**, including a response that leaves advisory warnings unresolved. Stop intermediate runs when the implementer is done or after five such iterations. Baseline measurement, setup, and retries do not increment the count. Warnings are advisory; do not use them as a hard gate. Execution or setup failures are recorded as errors.
+One lint iteration is **one lint run followed by the implementer's response**, including a response that leaves advisory findings unresolved. Stop intermediate runs when the implementer is done or after five iterations. Setup and retries consume no iterations.
 
-After the feedback loop, make **one** final `~/dotfiles/bin/pr_lint --json` run with all jobs. Do not start another fix loop for its findings. If lint is unavailable, use the documented project checks as the final check report.
+After the loop, run **one** full check for the review handoff. Do not start another fix loop for its findings.
 
-## Handoff and cleanup
+## Handoff
 
-Pass to review: `issue_ref`, complete `issue_body`, the current diff against `main` or `master` when available, the final lint report or `lint unavailable` status, project-check results, unresolved warnings, execution errors, and the number of iterations used. Preserve measurements and suggestions verbatim.
-
-If called alone, run `~/dotfiles/bin/pr_lint cleanup` at stage completion or failure. If called by autopilot, leave cleanup to the orchestrator. Report cleanup failures; do not remove unrelated project data.
+Pass the issue reference, complete issue body, current diff, final compact feedback, project checks, execution errors, and iteration count to review. For a Jujutsu project use `jj diff --from 'trunk()' --to @` unless the repo specifies another comparison.

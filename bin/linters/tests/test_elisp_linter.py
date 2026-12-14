@@ -1,6 +1,7 @@
 """Emacs Lisp lint behavior through the public launcher."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ import unittest
 
 
 PR_LINT = Path(__file__).resolve().parents[2] / "pr_lint"
+AGENT_LISP = Path.home() / ".emacs.d/lisp/agent-lisp.el"
 
 
 class ElispLintLauncher(unittest.TestCase):
@@ -15,72 +17,44 @@ class ElispLintLauncher(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="pr-lint-test-")
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}")
 
-    def lint(self, *args):
-        return subprocess.run([str(PR_LINT), "--json", *args], cwd=self.root,
-                              text=True, capture_output=True)
+    def lint(self, *args, code=0):
+        result = subprocess.run([str(PR_LINT), "--json", *args], cwd=self.root, env=self.env,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, code, result.stderr + result.stdout)
+        return json.loads(result.stdout)
 
-    def test_static_jobs_read_nested_elisp_in_running_editor(self):
-        package = self.root / "src" / "nested"
-        package.mkdir(parents=True)
-        (package / "demo.el").write_text(";;;###autoload\n(defun +demo () t)\n")
-        (self.root / "init.el").write_text(
-            "(use-package demo\n  :ensure (:type file :main \"src/nested/demo.el\")\n"
-            "  :init\n  (autoload '+demo \"demo\")\n"
-            "  (autoload '+other \"other\")\n  :config (autoload '+demo \"demo\"))\n")
-        (self.root / "broken.el").write_text("(defun unfinished ()")
-        result = self.lint("--jobs", "syntax,autoloads")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual(report["jobs"], {"syntax": 1, "autoloads": 1})
-        syntax, duplicate = report["warnings"]
-        self.assertEqual((syntax["path"], syntax["line"]), ("broken.el", 1))
-        self.assertEqual((duplicate["path"], duplicate["line"]), ("init.el", 4))
-        self.assertIn("src/nested/demo.el:1", duplicate["suggestion"])
+    def test_declarations_reports_each_current_form_and_its_span(self):
+        package = self.root / "editor"
+        package.mkdir()
+        file = package / 'my "café".el'
+        file.write_text("(defvar c ?\\C-()\n"
+                        "(declare-function first\n  \"lib.el\")\n"
+                        "(declare-function second 'lib)\n"
+                        "(defun +load () (when t (require 'lib)))\n")
+        (self.root / ".jj").mkdir()
+        jobs = self.lint("--jobs", "declarations")["jobs"]
+        self.assertEqual(list(jobs), ["declarations"])
+        first, second = jobs["declarations"]["findings"]
+        self.assertEqual(first["path"], str(file.relative_to(self.root)))
+        self.assertEqual((first["symbol"], first["line"], first["end_line"]), ("first", 2, 3))
+        self.assertEqual((second["symbol"], second["line"]), ("second", 4))
+        self.assertEqual(first["library"], "lib")
+        self.assertEqual(first["message"], second["message"])
+        self.assertEqual(first["suggestion"], second["suggestion"])
+        self.assertIn("top-level", first["suggestion"])
+        self.assertEqual(self.lint("--jobs", "declarations")["jobs"], jobs)
 
-    def test_autoloads_fixes_changed_definitions_once(self):
-        subprocess.run(["jj", "git", "init", "--no-colocate"], cwd=self.root,
-                       check=True, capture_output=True)
-        unchanged = self.root / "unchanged.el"
-        unchanged.write_text("(defun +untouched () nil)\n")
-        subprocess.run(["jj", "new"], cwd=self.root, check=True, capture_output=True)
-        file = self.root / "changed.el"
-        prefix = (";;;###autoload\n(defun +existing () t)\n"
-                  ";; (defun +comment () nil)\n"
-                  "(defconst +text \"(defun +string () nil)\")\n"
-                  "(defconst +literal '(defun +data () nil))\n")
-        file.write_text(prefix + "(progn\n  (cl-defun +nested () t))\n(defun +new () t)\n")
-        expected = prefix + "(progn\n;;;###autoload\n  (cl-defun +nested () t))\n;;;###autoload\n(defun +new () t)\n"
-        for _ in range(2):
-            result = self.lint("--jobs", "autoloads")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(file.read_text(), expected)
-            self.assertEqual(unchanged.read_text(), "(defun +untouched () nil)\n")
-
-    def test_declarations_groups_new_functions_and_identifies_the_import(self):
-        subprocess.run(["jj", "git", "init", "--no-colocate"], cwd=self.root,
-                       check=True, capture_output=True)
-        file = self.root / 'my "package".el'
-        original = ("(declare-function old \"lib\")\n"
-                    "(defun +load () (when t (require 'lib)))\n")
-        file.write_text(original)
-        subprocess.run(["jj", "new"], cwd=self.root, check=True, capture_output=True)
-        file.write_text("(declare-function first\n  \"lib.el\")\n"
-                        "(declare-function second \"lib\")\n" + original)
-        result = self.lint("--jobs", "declarations")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual(report["jobs"], {"declarations": 1})
-        finding, = report["warnings"]
-        self.assertEqual((finding["path"], finding["line"]), (file.name, 1))
-        self.assertIn("Move (require 'lib) to the top-level imports", finding["suggestion"])
-        self.assertIn("first, second", finding["suggestion"])
-        self.assertNotIn("old", finding["suggestion"])
-
-        file.write_text(";; unrelated edit\n" + original)
-        result = self.lint("--jobs", "declarations")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["warnings"], [])
+    def test_declarations_reports_unreadable_input_without_losing_other_files(self):
+        (self.root / "bad.el").write_text("(unfinished")
+        (self.root / "ok.el").write_text(
+            "(require 'other)\n(declare-function run \"alias\")\n"
+            "(defun +run () (require 'other \"alias\"))\n")
+        syntax, issue = self.lint("--jobs", "declarations")["jobs"]["declarations"]["findings"]
+        self.assertEqual((syntax["path"], syntax["line"], syntax["rule"]), ("bad.el", 1, "syntax"))
+        self.assertEqual((issue["feature"], issue["library"]), ("other", "alias"))
+        self.assertIn("redundant", issue["suggestion"])
 
     def test_declarations_ignores_optional_dependencies_and_literal_data(self):
         file = self.root / "config.el"
@@ -93,62 +67,109 @@ class ElispLintLauncher(unittest.TestCase):
                         "  '(require 'opt)\n"
                         "  (when (featurep 'opt) (require 'opt))\n"
                         "  (require 'lib))\n")
-        result = self.lint("--jobs", "declarations")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["warnings"], [])
+        self.assertEqual(self.lint("--jobs", "declarations")["jobs"]["declarations"]["findings"], [])
 
-    def test_flymake_returns_diagnostic_location_and_message(self):
-        file = self.root / "demo.el"
-        file.write_text(";;; demo.el --- Test  -*- lexical-binding: t; -*-\n(provide 'demo)\n")
-        # Supply a predictable Flymake backend in the fixture's visiting buffer.
-        path = json.dumps(str(file))
-        def evaluate(expression):
-            subprocess.run(["emacsclient", "--eval", expression], check=True, capture_output=True)
-        evaluate(f"(with-current-buffer (find-file-noselect {path}) "
-                 "(setq-local flymake-diagnostic-functions "
-                 "(list (lambda (report &rest _) (funcall report "
-                 "(list (flymake-make-diagnostic (current-buffer) 1 3 :warning \"fixture finding\")))))))")
-        self.addCleanup(evaluate, f"(kill-buffer (find-buffer-visiting {path}))")
-        result = self.lint("--jobs", "flymake")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual(report["jobs"], {"flymake": 1})
-        finding, = report["warnings"]
-        self.assertEqual((finding["path"], finding["line"], finding["column"]), ("demo.el", 1, 1))
-        self.assertEqual(finding["severity"], "warning")
-        self.assertIn("fixture finding", finding["result"])
-
-    def test_lint_excludes_formatting(self):
-        file = self.root / 'quoted "café".el'
-        file.write_text("(progn\n(message \"test\"))\n")
-        original = file.read_text()
-        result = self.lint()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("format", json.loads(result.stdout)["jobs"])
-        self.assertEqual(file.read_text(), original)
-        self.assertNotEqual(self.lint("--format").returncode, 0)
-
-    def test_default_mixed_run_keeps_elisp_findings_when_go_fails(self):
-        subprocess.run(["jj", "git", "init", "--no-colocate"], cwd=self.root,
-                       check=True, capture_output=True)
-        (self.root / "go.mod").write_text("module example.com/test\n")
+    def test_daemon_failure_preserves_independent_jobs(self):
+        client = self.root / "emacsclient"
+        client.write_text("#!/bin/sh\necho 'daemon offline' >&2\nexit 1\n")
+        client.chmod(0o755)
         (self.root / "demo.el").write_text("(provide 'demo)\n")
-        result = self.lint()
-        self.assertEqual(result.returncode, 1)
-        report = json.loads(result.stdout)
-        self.assertEqual(report["status"], "error")
-        self.assertTrue(any(error.startswith("Go:") for error in report["errors"]))
-        self.assertNotIn("format", report["jobs"])
-        self.assertEqual(report["jobs"]["syntax"], 0)
+        self.assertEqual(self.lint("setup", "--jobs", "declarations")["status"], "ok")
+        report = self.lint("--jobs", "declarations,syntax", code=1)
+        self.assertEqual(report["jobs"]["declarations"], {"status": "ok", "findings": []})
+        self.assertIn("daemon offline", report["jobs"]["syntax"]["error"])
 
     def test_ignored_elisp_does_not_select_adapter(self):
         (self.root / ".gitignore").write_text("generated/\n")
         generated = self.root / "generated"
         generated.mkdir()
         (generated / "feature.el").touch()
-        result = self.lint()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["status"], "unavailable")
+        self.assertEqual(self.lint()["status"], "unavailable")
+
+    def use_editor_helpers(self):
+        if not AGENT_LISP.is_file():
+            self.skipTest("agent-lisp.el is unavailable")
+        # Exercise the real helpers in a clean editor with a predictable Flymake backend.
+        client = self.root / "emacsclient"
+        client.write_text(r"""#!/bin/sh
+exec emacs -Q --batch --eval '
+(progn
+  (provide (quote helpful))
+  (provide (quote emacs-lisp-extras))
+  (provide (quote elpaca))
+  (defun +elisp--user-emacs-file-p () nil)
+  (defun +elisp--user-lisp-file-p (file) (write-region file nil "rebuilt") nil)
+  (defun fixture-backend (report &rest _)
+    (funcall report (list (flymake-make-diagnostic
+                           (current-buffer) 1 (point-max) :note "fixture finding"))))
+  (add-hook (quote emacs-lisp-mode-hook)
+            (lambda () (setq-local flymake-diagnostic-functions (list (function fixture-backend))))))' \
+  -l "$HOME/.emacs.d/lisp/agent-lisp.el" --eval "(prin1 $2)"
+""")
+        client.chmod(0o755)
+
+    def test_static_jobs_read_nested_elisp(self):
+        self.use_editor_helpers()
+        package = self.root / "src" / "nested"
+        package.mkdir(parents=True)
+        (package / "demo.el").write_text(";;;###autoload\n(defun +demo () t)\n")
+        (self.root / "init.el").write_text(
+            "(use-package demo\n  :ensure (:type file :main \"src/nested/demo.el\")\n"
+            "  :init\n  (autoload '+demo \"demo\")\n"
+            "  (autoload '+other \"other\")\n  :config (autoload '+demo \"demo\"))\n")
+        (self.root / "broken.el").write_text("(defun unfinished ()")
+        jobs = self.lint("--jobs", "syntax,autoloads")["jobs"]
+        syntax, = jobs["syntax"]["findings"]
+        duplicate, = jobs["autoloads"]["findings"]
+        self.assertEqual((syntax["path"], syntax["line"]), ("broken.el", 1))
+        self.assertEqual((duplicate["path"], duplicate["line"]), ("init.el", 4))
+        self.assertEqual((duplicate["source_path"], duplicate["source_line"]), ("src/nested/demo.el", 1))
+
+    def test_autoloads_only_fixes_on_request_and_rescans(self):
+        self.use_editor_helpers()
+        file = self.root / 'quoted "café".el'
+        prefix = (";;;###autoload\n(defun +existing () t)\n"
+                  ";; (defun +comment () nil)\n"
+                  "(defconst +text \"(defun +string () nil)\")\n"
+                  "(defconst +literal '(defun +data () nil))\n")
+        original = prefix + "(progn\n  (cl-defun +nested () t))\n(defun +new () t)\n"
+        file.write_text(original)
+        issues = self.lint("--jobs", "autoloads")["jobs"]["autoloads"]["findings"]
+        self.assertEqual([(i["symbol"], i["line"]) for i in issues], [("+nested", 7), ("+new", 8)])
+        self.assertEqual(file.read_text(), original)
+        expected = prefix + "(progn\n;;;###autoload\n  (cl-defun +nested () t))\n;;;###autoload\n(defun +new () t)\n"
+        for _ in range(2):
+            jobs = self.lint("--jobs", "autoloads", "--fix")["jobs"]
+            self.assertEqual(jobs["autoloads"]["findings"], [])
+            self.assertEqual(file.read_text(), expected)
+
+    def test_autoloads_reads_definitions_that_reference_an_enclosing_form(self):
+        self.use_editor_helpers()
+        (self.root / "recursive.el").write_text("#1=(progn (defun +f () #1#))\n")
+        issue, = self.lint("--jobs", "autoloads")["jobs"]["autoloads"]["findings"]
+        self.assertEqual((issue["symbol"], issue["line"]), ("+f", 1))
+
+    def test_default_is_read_only_and_flymake_end_line_is_inclusive(self):
+        self.use_editor_helpers()
+        (self.root / "lisp").mkdir()
+        file = self.root / "lisp/demo.el"
+        original = "(defun +run () t)\n(provide 'demo)\n"
+        file.write_text(original)
+        self.assertEqual(self.lint("setup")["status"], "ok")
+        jobs = self.lint()["jobs"]
+        self.assertEqual(set(jobs), {"syntax", "autoloads", "declarations", "flymake"})
+        diagnostic, = jobs["flymake"]["findings"]
+        self.assertEqual((diagnostic["path"], diagnostic["line"], diagnostic["column"]),
+                         ("lisp/demo.el", 1, 1))
+        self.assertEqual(diagnostic["end_line"], 2)
+        self.assertEqual(diagnostic["severity"], "info")
+        self.assertEqual(diagnostic["message"], "fixture finding")
+        self.assertEqual(file.read_text(), original)
+        error = self.lint("--jobs", "rebuild", code=1)["jobs"]["rebuild"]["error"]
+        self.assertIn("--fix", error)
+        self.assertFalse((self.root / "rebuilt").exists())
+        self.lint("--fix", "--jobs", "rebuild")
+        self.assertEqual((self.root / "rebuilt").read_text(), str(file))
 
 
 if __name__ == "__main__":

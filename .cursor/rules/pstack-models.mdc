@@ -1,0 +1,22 @@
+---
+description: pstack per-role model choices (overrides skill defaults)
+alwaysApply: true
+---
+# pstack model configuration. One line per role. Delete a line to fall back to the skill default.
+# `inherit-parent` or `auto` as a value: the role runs on the parent chat model (omit Task `model` and spawn `generalPurpose`). Alias entries in a panel list still count toward its fan-out.
+# defaults: 3
+# budget: large (xhigh)
+# Pass reasoning_effort separately from model. Use xhigh unless specified below.
+feature, refactoring: gpt-6.3-astra
+bug-fix: gpt-6.3-astra
+perf-issue: gpt-6.3-astra
+hillclimb: gpt-6.3-astra
+judgment and prose: gpt-6.3-astra
+# Runner efforts in order are high, high, xhigh.
+arena runners: gpt-6.2-sol, gpt-6.3-astra, gpt-6.2-astra
+# Judge efforts in preference order are high, xhigh. Skip judges from the parent's vendor.
+arena cross-judge pool: gpt-6.3-astra, gpt-6.2-sol
+# Use high reasoning for swarm workers.
+swarm workers: gpt-6.2-sol
+# Reviewer efforts in order are high, high, xhigh.
+interrogate reviewers: gpt-6.2-sol, gpt-6.3-astra, gpt-6.2-astra

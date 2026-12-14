@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Read pr_lint --json on stdin and group actionable locations for agents."""
+
+import argparse
+from collections import defaultdict
+import json
+import re
+import subprocess
+import sys
+
+from linters.report import location_key
+
+
+def working_copy_ranges():
+    diff = subprocess.run(
+        ["jj", "diff", "--from", "trunk()", "--to", "@", "--git", "--context", "0",
+         "--color", "never"], capture_output=True)
+    if diff.returncode:
+        raise RuntimeError(diff.stderr.decode(errors="replace").strip() or "jj diff failed")
+    ranges = defaultdict(list)
+    path = None
+    header = False
+    for line in diff.stdout.decode(errors="surrogateescape").split("\n"):
+        if line.startswith("diff --git "):
+            path = None
+            header = True
+        elif header and line.startswith("+++ "):
+            header = False
+            if line.startswith("+++ b/"):
+                path = line[6:]
+        elif path and line.startswith("@@ "):
+            match = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+            if not match:
+                raise ValueError(f"Unexpected jj hunk: {line}")
+            start = int(match[1])
+            count = int(match[2] or 1)
+            # A pure deletion touches only ranges spanning the gap.
+            ranges[path].append((start + 1, start) if not count else (start, start + count - 1))
+    return ranges
+
+
+def render(report, *, jj_diff=False):
+    if report["status"] == "unavailable":
+        return "lint unavailable"
+    scoped = {name for name, job in report["jobs"].items() if jj_diff or job.get("jj_diff")}
+    ranges = working_copy_ranges() if jj_diff or scoped else {}
+    errors = defaultdict(list)
+    setups = set()
+    groups = {}
+    for name, job in sorted(report["jobs"].items()):
+        if job["status"] == "error":
+            errors[job["error"]].append(name)
+            if job.get("setup"):
+                setups.add(job["setup"])
+        elif job["status"] != "ok" or not isinstance(job.get("findings"), list):
+            raise ValueError(f"incomplete job report: {name}")
+        for item in job.get("findings", []):
+            path, start, column, end, _ = location_key(item)
+            if name in scoped and not any(start <= b and end >= a for a, b in ranges.get(path, ())):
+                continue
+            key = item["severity"], item["rule"], item.get("suggestion", "")
+            messages = groups.setdefault(key, {})
+            files = messages.setdefault(item["message"], defaultdict(set))
+            files[path].add((start, end, column))
+
+    if bool(errors) != (report["status"] == "error"):
+        raise ValueError("inconsistent job and report status")
+    lines = [f"error: {','.join(names)}: {error}" for error, names in errors.items()]
+    lines.extend(f"setup: {setup}" for setup in sorted(setups))
+    for (severity, rule, suggestion), messages in sorted(groups.items()):
+        label = "warn" if severity == "warning" else severity
+        lines.append(f"{label}: {rule}")
+        for message, files in sorted(messages.items()):
+            if len(messages) == 1:
+                lines[-1] += f": {message}"
+            else:
+                lines.append(message)
+            for path, locations in sorted(files.items()):
+                spans = []
+                for start, end, column in sorted(locations):
+                    span = str(start)
+                    if end != start:
+                        span += f"-{end}"
+                    elif column:
+                        span += f":{column}"
+                    spans.append(span)
+                lines.append(f"{path}: {', '.join(spans)}")
+        if suggestion:
+            lines.append(f"suggestion: {suggestion}")
+    return "\n".join(lines) or ("no findings in diff" if jj_diff or scoped else "lint clean")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jj-diff", action="store_true",
+                        help="Limit all jobs to the diff from trunk(), overriding per-job scope")
+    args = parser.parse_args()
+    try:
+        report = json.load(sys.stdin)
+        if report["status"] not in ("ok", "error", "unavailable"):
+            raise ValueError("unknown report status")
+        print(render(report, jj_diff=args.jj_diff))
+        return int(report["status"] == "error")
+    except (AttributeError, KeyError, TypeError, ValueError, OSError, RuntimeError) as error:
+        sys.exit(f"lint_feedback: {error}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
