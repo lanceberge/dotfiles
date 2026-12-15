@@ -54,10 +54,11 @@ class Rule:
 
 
 @cache
-def project_files():
+def project_files(*excluded):
     result = subprocess.run(
         ["rg", "--no-config", "--files", "--null", "--hidden", "--no-require-git",
-         "--glob", "!{.git,.jj,.user-local,node_modules,.venv,elpaca,var}"], capture_output=True)
+         "--glob", "!{.git,.jj,.user-local,node_modules,.venv,elpaca,var}",
+         *(flag for path in excluded for flag in ("--glob", f"!{path}"))], capture_output=True)
     if result.returncode not in (0, 1):
         raise RuntimeError(result.stderr.decode(errors="replace").strip())
     return sorted(Path(os.fsdecode(name)) for name in result.stdout.split(b"\0")

@@ -6,13 +6,14 @@ import json
 from pathlib import Path
 import sys
 
-from linters import elisp_linter, go_linter
-from linters.report import job_error, run_job
+from linters import elisp_linter, elixir_linter, go_linter
+from linters.report import job_error, merge_jobs, run_job
 from linters.rules import in_repo, on_file, run_command, when_file, when_repo
 
 
 RULES = {
     "Go": when_file("./go.mod", go_linter),
+    "Elixir": when_file("./mix.exs", elixir_linter),
     "Emacs Lisp": when_file("*.el", elisp_linter),
 
     # "ruff": on_file("*.py", "ruff", "check"),
@@ -41,17 +42,18 @@ def run(args):
             if args.command == "setup":
                 if adapter:
                     adapter.setup(names)
-                jobs.update((job, {"status": "ok"}) for job in names)
+                for job in names:
+                    jobs[job] = merge_jobs(jobs.get(job), {"status": "ok"})
             elif adapter:
                 lint = adapter.Lint(targets, args.fix)
                 for job in names:
-                    jobs[job] = run_job(adapter.JOBS[job], lint)
+                    jobs[job] = merge_jobs(jobs.get(job), run_job(adapter.JOBS[job], lint))
             else:
                 run_command(rule, targets)
-                jobs[name] = {"status": "ok", "findings": []}
+                jobs[name] = merge_jobs(jobs.get(name), {"status": "ok", "findings": []})
         except Exception as error:
             for job in names:
-                jobs.setdefault(job, job_error(error))
+                jobs[job] = merge_jobs(jobs.get(job), job_error(error))
 
     for unknown in sorted(requested - jobs.keys()):
         jobs[unknown] = job_error(f"Unknown or unavailable job: {unknown}")
@@ -89,7 +91,7 @@ def main():
         "RULES selects jobs. REPO_RULES sets feedback scope for the project."))
     parser.add_argument("command", nargs="?", choices=["setup"])
     parser.add_argument("--jobs", help="Override rule defaults with comma-separated jobs: " + ", ".join(
-        job for name, rule in RULES.items() for job in rule.available_jobs(name)))
+        dict.fromkeys(job for name, rule in RULES.items() for job in rule.available_jobs(name))))
     parser.add_argument("--json", action="store_true", help="Emit the complete job report")
     parser.add_argument("--fix", action="store_true", help="Apply supported fixes before reporting")
     args = parser.parse_args()

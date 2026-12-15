@@ -39,12 +39,27 @@ def job_error(error):
     return result
 
 
+def finding_key(item):
+    return location_key(item), item["rule"], json.dumps(item, sort_keys=True, allow_nan=False)
+
+
+def merge_jobs(previous, current):
+    if previous is None:
+        return current
+    result = {**previous, **current}
+    errors = dict.fromkeys(job["error"] for job in (previous, current) if job["status"] == "error")
+    if errors:
+        result.update(status="error", error="\n".join(errors))
+    if "findings" in result:
+        result["findings"] = sorted(previous.get("findings", []) + current.get("findings", []), key=finding_key)
+    return result
+
+
 def run_job(check, lint):
     findings = []
     try:
         for item in check(lint):
-            key = location_key(item), item["rule"], json.dumps(item, sort_keys=True, allow_nan=False)
-            findings.append((key, item))
+            findings.append((finding_key(item), item))
         result = {"status": "ok"}
     except Exception as error:
         result = job_error(error)
