@@ -36,6 +36,118 @@ end
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return json.loads(result.stdout)["jobs"]
 
+    def test_style_checks_module_paths_relative_to_each_mix_app(self):
+        self.project.write_text('raise "must not load project"\n')
+        sources = {
+            "lib/wrong.ex": "defprotocol Sample.View do end",
+            "lib/mix/tasks/lint.style.ex": "defmodule Mix.Tasks.Lint.Style do end",
+            "test/mix/tasks/lint_style_test.exs": "defmodule Mix.Tasks.Lint.StyleTest do end",
+            "test/support/sample/data_case.ex": "defmodule Sample.DataCase do end",
+            "apps/shop/mix.exs": "defmodule Shop.MixProject do end",
+            "apps/shop/lib/shop/error_html.ex": "defmodule Shop.ErrorHTML do defmodule Detail do end end",
+            "apps/shop/test/shop/order_test.exs": "defmodule Shop.WrongTest do end",
+        }
+        for path, source in sources.items():
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(source)
+        rows = self.lint("--jobs", "style")["style"]["findings"]
+        self.assertEqual(
+            [(row["path"], row["rule"]) for row in rows],
+            [
+                ("apps/shop/test/shop/order_test.exs", "module_path"),
+                ("lib/wrong.ex", "module_path"),
+            ],
+        )
+
+    def test_style_checks_aliases_component_imports_and_names(self):
+        (self.root / "lib/sample.ex").write_text("""defmodule Sample do
+  alias App.User
+  alias App.Profile, as: Profile
+  import SiteWeb.Button
+  import SiteWeb.Logo, only: [logo: 1]
+  import Ecto.Query
+  defp compute_total(amount) when is_integer(amount), do: amount
+  def recompute_total(trading_account), do: trading_account.total
+  def example(ta), do: :ta
+  def text, do: "alias App.User, as: U"
+  import SiteWeb.Logo, only: [helper: 2]
+end
+""")
+        (self.root / "lib/site_web").mkdir()
+        (self.root / "lib/site_web/button.ex").write_text(
+            "defmodule SiteWeb.Button do use SiteWeb, :html end"
+        )
+        (self.root / "lib/site_web/logo.ex").write_text(
+            "defmodule SiteWeb.Logo do use Phoenix.Component end"
+        )
+        rows = self.lint("--jobs", "style")["style"]["findings"]
+        self.assertEqual(
+            [(row["line"], row["rule"]) for row in rows],
+            [
+                (3, "custom_alias"),
+                (6, "import"),
+                (7, "redundant_compute"),
+                (9, "abbreviated_variable"),
+                (11, "import"),
+            ],
+        )
+
+    def test_style_checks_known_structs_until_rebinding(self):
+        (self.root / "lib/sample.ex").write_text("""defmodule Sample do
+  def id(%User{} = user), do: Map.get(user, :id)
+  def id(user), do: Map.get(user, :id)
+  def example do
+    user = %User{}
+    %{name: name} = user
+    user |> Map.get(:id)
+    case user do
+      %{id: id} when is_integer(id) -> id
+      %User{} -> nil
+    end
+    match?(%{id: _}, %User{})
+    Map.get(%User{}, :id, nil)
+    %User{} |> Map.get(:id)
+    send_result(Map.get(user, :id))
+    Enum.map(maps, fn user -> Map.get(user, :id) end)
+    %{} |> Map.get(%User{}, nil)
+    user = %{name: name}
+    Map.get(user, :name)
+  end
+end
+""")
+        rows = self.lint("--jobs", "style")["style"]["findings"]
+        self.assertEqual(
+            [(row["line"], row["rule"]) for row in rows],
+            [
+                (2, "struct_get"),
+                (6, "struct_pattern"),
+                (7, "struct_get"),
+                (9, "struct_pattern"),
+                (12, "struct_pattern"),
+                (14, "struct_get"),
+                (15, "struct_get"),
+            ],
+        )
+
+    def test_style_matches_map_keys_at_the_receiving_argument(self):
+        (self.root / "lib/sample.ex").write_text("""defmodule Sample do
+  def show do
+    render(:user, %{name: "Sam", id: 1})
+    :user |> render(%{id: 2, name: "Jules"})
+    render(%{name: "Sam", id: 1}, :user)
+    render(:user, %{title: "Home", id: 1})
+    other(:user, %{name: "Sam", id: 1})
+  end
+  defp render(:user, %{id: id, name: name} = user), do: {id, name, user}
+end
+""")
+        rows = self.lint("--jobs", "style")["style"]["findings"]
+        self.assertEqual(
+            [(row["line"], row["rule"]) for row in rows],
+            [(3, "repeated_map"), (4, "repeated_map")],
+        )
+
     def test_comments_and_mixed_project_lines(self):
         self.project.write_text('raise "must not load project"\n')
         (self.root / "go.mod").write_text("module example.com/test\n")

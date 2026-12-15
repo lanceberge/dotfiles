@@ -24,14 +24,22 @@ def run(job, paths=()):
     with tempfile.TemporaryDirectory() as directory:
         output = Path(directory) / "findings.json"
         try:
-            result = subprocess.run(["elixir", HELPER, job, output], env=env, text=True,
-                                    input=json.dumps(paths), capture_output=True)
+            result = subprocess.run(
+                ["elixir", HELPER, job, output],
+                env=env,
+                text=True,
+                input=json.dumps(paths),
+                capture_output=True,
+            )
         except FileNotFoundError as error:
             raise MissingTool("elixir") from error
         if result.returncode == 78 and job in EXTERNAL:
             raise MissingTool("Credo and ExDNA")
         if result.returncode:
-            raise RuntimeError((result.stdout + result.stderr).strip() or f"elixir exited {result.returncode}")
+            raise RuntimeError(
+                (result.stdout + result.stderr).strip()
+                or f"elixir exited {result.returncode}"
+            )
         with output.open() as report:
             return json.load(report)
 
@@ -45,15 +53,20 @@ def setup(jobs):
 
 class Lint:
     def __init__(self, targets, fix):
-        self.project, = targets
+        (self.project,) = targets
 
     @cached_property
     def paths(self):
-        return [str(path) for path in project_files("deps", "_build")
-                if path.suffix in {".ex", ".exs"}]
+        return [
+            str(path)
+            for path in project_files("deps", "_build")
+            if path.suffix in {".ex", ".exs"}
+        ]
 
     def lines(self):
-        return check_length(path for path in self.paths if not path.endswith("_test.exs"))
+        return check_length(
+            path for path in self.paths if not path.endswith("_test.exs")
+        )
 
     def check(self, job):
         if not self.paths and job in EXTERNAL:
@@ -62,6 +75,16 @@ class Lint:
             yield finding(**item)
 
 
-JOBS = {name: partial(Lint.check, job=name)
-        for name in ("comments", "cyclomatic", "credo", "dupl", "deadcode", "coverage")}
+JOBS = {
+    name: partial(Lint.check, job=name)
+    for name in (
+        "comments",
+        "style",
+        "cyclomatic",
+        "credo",
+        "dupl",
+        "deadcode",
+        "coverage",
+    )
+}
 JOBS["lines"] = Lint.lines

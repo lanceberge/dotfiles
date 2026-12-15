@@ -64,6 +64,10 @@ findings =
     "setup" ->
       []
 
+    "style" ->
+      Code.require_file("elixir_style.exs", __DIR__)
+      PrLint.Style.run(paths)
+
     "comments" ->
       for path <- paths,
           {_, comments} = Code.string_to_quoted_with_comments!(File.read!(path), file: path),
