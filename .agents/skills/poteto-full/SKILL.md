@@ -13,6 +13,8 @@ The parent runs these stages in order. Resolve sibling skill paths relative to t
 3. Run `../thermos/SKILL.md` once with the original goal, constraints, updated task diff including lint fixes, and compact lint feedback. Get a subagent to implement the feedback
 4. Repeat lint loop but with one max iteration
 
+If the user requests whole-repo linting, apply that scope to both lint-loop runs.
+
 Report remaining lint loop failures if there are any.
 
 For an existing change that only needs review, go straight to Thermos. Skip lint and review for other read-only tasks.

@@ -39,10 +39,10 @@ def working_copy_ranges():
     return ranges
 
 
-def render(report, *, jj_diff=False):
+def render(report, *, jj_diff=None):
     if report["status"] == "unavailable":
         return "lint unavailable"
-    scoped = {name for name, job in report["jobs"].items() if jj_diff or job.get("jj_diff")}
+    scoped = {name for name, job in report["jobs"].items() if jj_diff is True or (jj_diff is None and job.get("jj_diff"))}
     ranges = working_copy_ranges() if jj_diff or scoped else {}
     errors = defaultdict(list)
     setups = set()
@@ -92,8 +92,11 @@ def render(report, *, jj_diff=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jj-diff", action="store_true",
-                        help="Limit all jobs to the diff from trunk(), overriding per-job scope")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--jj-diff", dest="jj_diff", action="store_true", default=None,
+                       help="Limit all jobs to the diff from trunk(), overriding repo scope")
+    scope.add_argument("--whole-repo", dest="jj_diff", action="store_false",
+                       help="Show all findings, overriding repo scope")
     args = parser.parse_args()
     try:
         report = json.load(sys.stdin)

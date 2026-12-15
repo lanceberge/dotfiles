@@ -20,8 +20,13 @@ class ElispLintLauncher(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}")
 
     def lint(self, *args, code=0):
-        result = subprocess.run([str(PR_LINT), "--json", *args], cwd=self.root, env=self.env,
-                                text=True, capture_output=True)
+        result = subprocess.run(
+            [str(PR_LINT), "--json", *args],
+            cwd=self.root,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
         self.assertEqual(result.returncode, code, result.stderr + result.stdout)
         return json.loads(result.stdout)
 
@@ -29,16 +34,20 @@ class ElispLintLauncher(unittest.TestCase):
         package = self.root / "editor"
         package.mkdir()
         file = package / 'my "café".el'
-        file.write_text("(defvar c ?\\C-()\n"
-                        "(declare-function first\n  \"lib.el\")\n"
-                        "(declare-function second 'lib)\n"
-                        "(defun +load () (when t (require 'lib)))\n")
+        file.write_text(
+            "(defvar c ?\\C-()\n"
+            '(declare-function first\n  "lib.el")\n'
+            "(declare-function second 'lib)\n"
+            "(defun +load () (when t (require 'lib)))\n"
+        )
         (self.root / ".jj").mkdir()
         jobs = self.lint("--jobs", "declarations")["jobs"]
         self.assertEqual(list(jobs), ["declarations"])
         first, second = jobs["declarations"]["findings"]
         self.assertEqual(first["path"], str(file.relative_to(self.root)))
-        self.assertEqual((first["symbol"], first["line"], first["end_line"]), ("first", 2, 3))
+        self.assertEqual(
+            (first["symbol"], first["line"], first["end_line"]), ("first", 2, 3)
+        )
         self.assertEqual((second["symbol"], second["line"]), ("second", 4))
         self.assertEqual(first["library"], "lib")
         self.assertEqual(first["message"], second["message"])
@@ -49,25 +58,34 @@ class ElispLintLauncher(unittest.TestCase):
     def test_declarations_reports_unreadable_input_without_losing_other_files(self):
         (self.root / "bad.el").write_text("(unfinished")
         (self.root / "ok.el").write_text(
-            "(require 'other)\n(declare-function run \"alias\")\n"
-            "(defun +run () (require 'other \"alias\"))\n")
-        syntax, issue = self.lint("--jobs", "declarations")["jobs"]["declarations"]["findings"]
-        self.assertEqual((syntax["path"], syntax["line"], syntax["rule"]), ("bad.el", 1, "syntax"))
+            '(require \'other)\n(declare-function run "alias")\n'
+            '(defun +run () (require \'other "alias"))\n'
+        )
+        syntax, issue = self.lint("--jobs", "declarations")["jobs"]["declarations"][
+            "findings"
+        ]
+        self.assertEqual(
+            (syntax["path"], syntax["line"], syntax["rule"]), ("bad.el", 1, "syntax")
+        )
         self.assertEqual((issue["feature"], issue["library"]), ("other", "alias"))
         self.assertIn("redundant", issue["suggestion"])
 
     def test_declarations_ignores_optional_dependencies_and_literal_data(self):
         file = self.root / "config.el"
-        file.write_text("(declare-function opt-run \"opt\")\n"
-                        ";; (declare-function dead \"lib\")\n"
-                        "'(declare-function quoted \"lib\")\n"
-                        "(defun +run ()\n"
-                        "  \"(declare-function example \\\"lib\\\")\"\n"
-                        "  (require 'opt nil t)\n"
-                        "  '(require 'opt)\n"
-                        "  (when (featurep 'opt) (require 'opt))\n"
-                        "  (require 'lib))\n")
-        self.assertEqual(self.lint("--jobs", "declarations")["jobs"]["declarations"]["findings"], [])
+        file.write_text(
+            '(declare-function opt-run "opt")\n'
+            ';; (declare-function dead "lib")\n'
+            '\'(declare-function quoted "lib")\n'
+            "(defun +run ()\n"
+            '  "(declare-function example \\"lib\\")"\n'
+            "  (require 'opt nil t)\n"
+            "  '(require 'opt)\n"
+            "  (when (featurep 'opt) (require 'opt))\n"
+            "  (require 'lib))\n"
+        )
+        self.assertEqual(
+            self.lint("--jobs", "declarations")["jobs"]["declarations"]["findings"], []
+        )
 
     def test_daemon_failure_preserves_independent_jobs(self):
         client = self.root / "emacsclient"
@@ -76,7 +94,10 @@ class ElispLintLauncher(unittest.TestCase):
         (self.root / "demo.el").write_text("(provide 'demo)\n")
         self.assertEqual(self.lint("setup", "--jobs", "declarations")["status"], "ok")
         report = self.lint("--jobs", "declarations,syntax", code=1)
-        self.assertEqual(report["jobs"]["declarations"], {"status": "ok", "findings": []})
+        self.assertEqual(
+            report["jobs"]["declarations"],
+            {"status": "ok", "findings": [], "jj_diff": True},
+        )
         self.assertIn("daemon offline", report["jobs"]["syntax"]["error"])
 
     def test_ignored_elisp_does_not_select_adapter(self):
@@ -114,30 +135,41 @@ exec emacs -Q --batch --eval '
         package.mkdir(parents=True)
         (package / "demo.el").write_text(";;;###autoload\n(defun +demo () t)\n")
         (self.root / "init.el").write_text(
-            "(use-package demo\n  :ensure (:type file :main \"src/nested/demo.el\")\n"
-            "  :init\n  (autoload '+demo \"demo\")\n"
-            "  (autoload '+other \"other\")\n  :config (autoload '+demo \"demo\"))\n")
+            '(use-package demo\n  :ensure (:type file :main "src/nested/demo.el")\n'
+            '  :init\n  (autoload \'+demo "demo")\n'
+            '  (autoload \'+other "other")\n  :config (autoload \'+demo "demo"))\n'
+        )
         (self.root / "broken.el").write_text("(defun unfinished ()")
         jobs = self.lint("--jobs", "syntax,autoloads")["jobs"]
-        syntax, = jobs["syntax"]["findings"]
-        duplicate, = jobs["autoloads"]["findings"]
+        (syntax,) = jobs["syntax"]["findings"]
+        (duplicate,) = jobs["autoloads"]["findings"]
         self.assertEqual((syntax["path"], syntax["line"]), ("broken.el", 1))
         self.assertEqual((duplicate["path"], duplicate["line"]), ("init.el", 4))
-        self.assertEqual((duplicate["source_path"], duplicate["source_line"]), ("src/nested/demo.el", 1))
+        self.assertEqual(
+            (duplicate["source_path"], duplicate["source_line"]),
+            ("src/nested/demo.el", 1),
+        )
 
     def test_autoloads_only_fixes_on_request_and_rescans(self):
         self.use_editor_helpers()
         file = self.root / 'quoted "café".el'
-        prefix = (";;;###autoload\n(defun +existing () t)\n"
-                  ";; (defun +comment () nil)\n"
-                  "(defconst +text \"(defun +string () nil)\")\n"
-                  "(defconst +literal '(defun +data () nil))\n")
+        prefix = (
+            ";;;###autoload\n(defun +existing () t)\n"
+            ";; (defun +comment () nil)\n"
+            '(defconst +text "(defun +string () nil)")\n'
+            "(defconst +literal '(defun +data () nil))\n"
+        )
         original = prefix + "(progn\n  (cl-defun +nested () t))\n(defun +new () t)\n"
         file.write_text(original)
         issues = self.lint("--jobs", "autoloads")["jobs"]["autoloads"]["findings"]
-        self.assertEqual([(i["symbol"], i["line"]) for i in issues], [("+nested", 7), ("+new", 8)])
+        self.assertEqual(
+            [(i["symbol"], i["line"]) for i in issues], [("+nested", 7), ("+new", 8)]
+        )
         self.assertEqual(file.read_text(), original)
-        expected = prefix + "(progn\n;;;###autoload\n  (cl-defun +nested () t))\n;;;###autoload\n(defun +new () t)\n"
+        expected = (
+            prefix
+            + "(progn\n;;;###autoload\n  (cl-defun +nested () t))\n;;;###autoload\n(defun +new () t)\n"
+        )
         for _ in range(2):
             jobs = self.lint("--jobs", "autoloads", "--fix")["jobs"]
             self.assertEqual(jobs["autoloads"]["findings"], [])
@@ -146,7 +178,7 @@ exec emacs -Q --batch --eval '
     def test_autoloads_reads_definitions_that_reference_an_enclosing_form(self):
         self.use_editor_helpers()
         (self.root / "recursive.el").write_text("#1=(progn (defun +f () #1#))\n")
-        issue, = self.lint("--jobs", "autoloads")["jobs"]["autoloads"]["findings"]
+        (issue,) = self.lint("--jobs", "autoloads")["jobs"]["autoloads"]["findings"]
         self.assertEqual((issue["symbol"], issue["line"]), ("+f", 1))
 
     def test_default_is_read_only_and_flymake_end_line_is_inclusive(self):
@@ -158,9 +190,11 @@ exec emacs -Q --batch --eval '
         self.assertEqual(self.lint("setup")["status"], "ok")
         jobs = self.lint()["jobs"]
         self.assertEqual(set(jobs), {"syntax", "autoloads", "declarations", "flymake"})
-        diagnostic, = jobs["flymake"]["findings"]
-        self.assertEqual((diagnostic["path"], diagnostic["line"], diagnostic["column"]),
-                         ("lisp/demo.el", 1, 1))
+        (diagnostic,) = jobs["flymake"]["findings"]
+        self.assertEqual(
+            (diagnostic["path"], diagnostic["line"], diagnostic["column"]),
+            ("lisp/demo.el", 1, 1),
+        )
         self.assertEqual(diagnostic["end_line"], 2)
         self.assertEqual(diagnostic["severity"], "info")
         self.assertEqual(diagnostic["message"], "fixture finding")

@@ -18,8 +18,9 @@ class PrLintLauncher(unittest.TestCase):
         self.root = Path(directory.name)
 
     def test_project_without_adapter_reports_unavailable_as_json(self):
-        result = subprocess.run([str(PR_LINT), "--json"], cwd=self.root,
-                                text=True, capture_output=True)
+        result = subprocess.run(
+            [str(PR_LINT), "--json"], cwd=self.root, text=True, capture_output=True
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "unavailable")
 
@@ -33,7 +34,7 @@ app = runpy.run_path(str(launcher))
 record = [sys.executable, "-c", "import sys; print(*sys.argv[1:], file=open('calls', 'a'))"]
 on_file, in_repo = app["on_file"], app["in_repo"]
 when_file, when_repo = app["when_file"], app["when_repo"]
-app["REPO_RULES"].append(when_repo(sys.argv.pop(1), jj_diff=True))
+app["REPO_RULES"].append(when_repo(sys.argv.pop(1), jj_diff=False))
 app["RULES"].update({
     "Go": when_file("./go.mod", app["go_linter"], jobs=("lines",)),
     "Emacs Lisp": when_file("*.el", app["elisp_linter"], jobs=["declarations"]),
@@ -46,8 +47,12 @@ app["RULES"].update({
 })
 sys.exit(app["main"]())
 """
-        return subprocess.run([sys.executable, "-c", script, str(PR_LINT), repo, "--json", *args],
-                              cwd=self.root, text=True, capture_output=True)
+        return subprocess.run(
+            [sys.executable, "-c", script, str(PR_LINT), repo, "--json", *args],
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+        )
 
     def test_repo_and_file_rules_compose(self):
         (self.root / "src").mkdir()
@@ -57,12 +62,22 @@ sys.exit(app["main"]())
         (self.root / "ignored.txt").touch()
         result = self.run_rules()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["jobs"], {
-            job: {"status": "ok", "findings": []} for job in ("all", "once", "nested")
-        })
-        self.assertEqual((self.root / "calls").read_text().splitlines(), [
-            f"all {self.root}/a.txt", f"all {self.root}/src/b c.txt",
-            "once", f"nested {self.root}/src/b c.txt"])
+        self.assertEqual(
+            json.loads(result.stdout)["jobs"],
+            {
+                job: {"status": "ok", "findings": [], "jj_diff": True}
+                for job in ("all", "once", "nested")
+            },
+        )
+        self.assertEqual(
+            (self.root / "calls").read_text().splitlines(),
+            [
+                f"all {self.root}/a.txt",
+                f"all {self.root}/src/b c.txt",
+                "once",
+                f"nested {self.root}/src/b c.txt",
+            ],
+        )
 
     def test_root_glob_does_not_recurse(self):
         (self.root / "nested").mkdir()
@@ -70,11 +85,15 @@ sys.exit(app["main"]())
         (self.root / "top.root").touch()
         result = self.run_rules("--jobs", "root")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        self.assertEqual((self.root / "calls").read_text(), f"root {self.root}/top.root\n")
+        self.assertEqual(
+            (self.root / "calls").read_text(), f"root {self.root}/top.root\n"
+        )
 
     def test_rule_jobs_and_diff_scope_in_a_mixed_project(self):
         def jj(*args):
-            subprocess.run(["jj", *args], cwd=self.root, capture_output=True, check=True)
+            subprocess.run(
+                ["jj", *args], cwd=self.root, capture_output=True, check=True
+            )
 
         jj("git", "init", "--no-colocate")
         jj("config", "set", "--repo", 'revset-aliases."trunk()"', "base")
@@ -82,34 +101,59 @@ sys.exit(app["main"]())
         long_file = "package test\n" + "\n" * 500
         (self.root / "old.go").write_text(long_file)
         (self.root / "old.el").write_text(
-            "(declare-function example \"lib\")\n(defun run () (require 'lib))\n")
+            '(declare-function example "lib")\n(defun run () (require \'lib))\n'
+        )
         jj("bookmark", "set", "base", "-r", "@")
         jj("new", "base")
         (self.root / "new.go").write_text(long_file)
 
-        result = self.run_rules(repo=".")
+        result = self.run_rules()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         jobs = json.loads(result.stdout)["jobs"]
         self.assertEqual(set(jobs), {"lines", "declarations", "once"})
         self.assertTrue(all(job["jj_diff"] for job in jobs.values()))
-        self.assertEqual([item["path"] for item in jobs["lines"]["findings"]], ["new.go", "old.go"])
+        self.assertEqual(
+            [item["path"] for item in jobs["lines"]["findings"]], ["new.go", "old.go"]
+        )
         self.assertEqual(jobs["declarations"]["findings"][0]["path"], "old.el")
-        feedback = subprocess.run([PR_LINT.with_name("lint_feedback")], input=result.stdout,
-                                  cwd=self.root, text=True, capture_output=True, check=True)
+        feedback = subprocess.run(
+            [PR_LINT.with_name("lint_feedback")],
+            input=result.stdout,
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
         self.assertIn("new.go", feedback.stdout)
         self.assertNotIn("old.go", feedback.stdout)
         self.assertNotIn("old.el", feedback.stdout)
 
-        unscoped = self.run_rules()
-        feedback = subprocess.run([PR_LINT.with_name("lint_feedback")], input=unscoped.stdout,
-                                  cwd=self.root, text=True, capture_output=True, check=True)
+        unscoped = self.run_rules(repo=".")
+        feedback = subprocess.run(
+            [PR_LINT.with_name("lint_feedback")],
+            input=unscoped.stdout,
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        self.assertIn("old.go", feedback.stdout)
+        self.assertIn("old.el", feedback.stdout)
+        feedback = subprocess.run(
+            [PR_LINT.with_name("lint_feedback"), "--whole-repo"],
+            input=result.stdout,
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
         self.assertIn("old.go", feedback.stdout)
         self.assertIn("old.el", feedback.stdout)
 
     def test_explicit_jobs_override_rule_defaults(self):
         (self.root / "go.mod").write_text("module test\n")
         (self.root / "main.go").write_text("package test\n// note\n")
-        result = self.run_rules("--jobs", "comments", repo=".")
+        result = self.run_rules("--jobs", "comments")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         jobs = json.loads(result.stdout)["jobs"]
         self.assertEqual(list(jobs), ["comments"])
@@ -119,17 +163,29 @@ sys.exit(app["main"]())
     def test_same_json_in_single_and_mixed_projects(self):
         (self.root / "go.mod").write_text("module test\n")
         (self.root / "main.go").write_text("package test\n" + "\n" * 500)
+
         def check(*jobs):
-            result = subprocess.run([PR_LINT, "--json", "--jobs", ",".join(jobs)],
-                                    cwd=self.root, text=True, capture_output=True, check=True)
+            result = subprocess.run(
+                [PR_LINT, "--json", "--jobs", ",".join(jobs)],
+                cwd=self.root,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
             return result.stdout
+
         single = check("lines")
         (self.root / "test.el").write_text("(provide 'demo)\n")
         self.assertEqual(check("lines"), single)
         combined = check("lines", "declarations")
         self.assertEqual(combined, check("declarations", "lines"))
-        self.assertEqual(json.loads(combined)["jobs"]["lines"], json.loads(single)["jobs"]["lines"])
-        self.assertEqual(json.loads(combined)["jobs"]["declarations"], {"status": "ok", "findings": []})
+        self.assertEqual(
+            json.loads(combined)["jobs"]["lines"], json.loads(single)["jobs"]["lines"]
+        )
+        self.assertEqual(
+            json.loads(combined)["jobs"]["declarations"],
+            {"status": "ok", "findings": [], "jj_diff": True},
+        )
 
     def test_failed_command_keeps_json_and_respects_job_filter(self):
         (self.root / "file.bad").touch()
@@ -146,7 +202,9 @@ sys.exit(app["main"]())
         result = self.run_rules("--jobs", "once,typo")
         self.assertEqual(result.returncode, 1)
         jobs = json.loads(result.stdout)["jobs"]
-        self.assertEqual(jobs["once"], {"status": "ok", "findings": []})
+        self.assertEqual(
+            jobs["once"], {"status": "ok", "findings": [], "jj_diff": True}
+        )
         self.assertEqual(jobs["typo"]["status"], "error")
 
 

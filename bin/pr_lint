@@ -21,10 +21,7 @@ RULES = {
     # "shellcheck": in_repo("~/dotfiles", on_file("bin/*.sh", "shellcheck")),
 }
 
-REPO_RULES = [
-    when_repo("~/code/consult-jj", jj_diff=True),
-    when_repo("~/dotfiles", jj_diff=True),
-]
+REPO_RULES = []
 
 
 def run(args):
@@ -57,7 +54,8 @@ def run(args):
 
     for unknown in sorted(requested - jobs.keys()):
         jobs[unknown] = job_error(f"Unknown or unavailable job: {unknown}")
-    if not args.command and any(rule.root == Path.cwd() and rule.jj_diff for rule in REPO_RULES):
+    jj_diff = next((rule.jj_diff for rule in REPO_RULES if rule.root == Path.cwd()), True)
+    if not args.command and jj_diff:
         for job in jobs.values():
             job["jj_diff"] = True
     status = "ok" if jobs else "unavailable"
