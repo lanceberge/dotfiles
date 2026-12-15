@@ -11,9 +11,9 @@ import shutil
 import subprocess
 import tempfile
 
-from .lines import check_length, line_count
-from .report import MissingTool, finding
-from .rules import project_files
+from shared.lines import check_length, line_count
+from shared.report import MissingTool, finding
+from shared.rules import project_files
 
 
 TOOLS = {

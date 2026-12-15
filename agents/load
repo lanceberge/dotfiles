@@ -2,8 +2,8 @@
 
 root=$(jj root 2>/dev/null) || exit 0
 project=$(basename "$root")
-for file in "$HOME/dotfiles/agents/$project/AGENTS.md" "$HOME/priv/agents/$project/AGENTS.md"; do
-	[ -f "$file" ] || continue
-	cat "$file" || exit 1
-	printf '\n'
+for file in "$HOME/dotfiles/agents/repos/$project/AGENTS.md" "$HOME/priv-agents/agents/$project/AGENTS.md"; do
+    [ -f "$file" ] || continue
+    cat "$file" || exit 1
+    printf '\n'
 done

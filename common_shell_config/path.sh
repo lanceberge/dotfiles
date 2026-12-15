@@ -6,6 +6,7 @@ path_dirs=(
     "$HOME/.local/bin"
     "$HOME/go/bin"
     "$HOME/dotfiles/bin"
+    "$HOME/dotfiles/agents/linters"
     "$HOME/.cargo/bin"
     "${BUN_INSTALL:+$BUN_INSTALL/bin}"
     "${ASDF_DATA_DIR:-$HOME/.asdf}/shims"

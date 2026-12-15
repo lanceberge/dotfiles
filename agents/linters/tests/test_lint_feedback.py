@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 
-BIN = Path(__file__).resolve().parents[2]
+LINT_FEEDBACK = Path(__file__).resolve().parents[1] / "lint_feedback"
 
 
 def warning(start, end, path="demo.go", **fields):
@@ -24,7 +24,7 @@ class Feedback(unittest.TestCase):
     def feedback(self, rows, *args, extra=None, code=0):
         jobs = {"cyclomatic": {"status": "ok", "findings": rows}, **(extra or {})}
         report = {"jobs": jobs, "status": "error" if code else "ok"}
-        result = subprocess.run([BIN / "lint_feedback", *args], input=json.dumps(report),
+        result = subprocess.run([LINT_FEEDBACK, *args], input=json.dumps(report),
                                 cwd=self.root, capture_output=True, text=True)
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout
@@ -55,20 +55,20 @@ class Feedback(unittest.TestCase):
 
     def test_no_findings_and_unavailable_are_distinct(self):
         self.assertEqual(self.feedback([]), "lint clean\n")
-        result = subprocess.run([BIN / "lint_feedback"], cwd=self.root, capture_output=True,
+        result = subprocess.run([LINT_FEEDBACK], cwd=self.root, capture_output=True,
                                 input='{"status":"unavailable","jobs":{}}', text=True, check=True)
         self.assertEqual(result.stdout, "lint unavailable\n")
 
     def test_incomplete_output_cannot_appear_clean(self):
         for raw in ("", '{"status":"ok","jobs":{"x":{"status":"ok"}}}',
                     '{"status":"error","jobs":{}}'):
-            result = subprocess.run([BIN / "lint_feedback"], cwd=self.root, input=raw,
+            result = subprocess.run([LINT_FEEDBACK], cwd=self.root, input=raw,
                                     text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(result.stdout, "")
 
     def test_missing_diff_never_falls_back_to_every_finding(self):
-        result = subprocess.run([BIN / "lint_feedback", "--jj-diff"], cwd=self.root,
+        result = subprocess.run([LINT_FEEDBACK, "--jj-diff"], cwd=self.root,
                                 input='{"status":"ok","jobs":{}}', capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("jj", result.stderr)

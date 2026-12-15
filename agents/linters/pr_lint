@@ -6,9 +6,11 @@ import json
 from pathlib import Path
 import sys
 
-from linters import elisp_linter, elixir_linter, go_linter
-from linters.report import job_error, merge_jobs, run_job
-from linters.rules import in_repo, on_file, run_command, when_file, when_repo
+from elisp.checks import elisp_linter
+from elixir.checks import elixir_linter
+from go.checks import go_linter
+from shared.report import job_error, merge_jobs, run_job
+from shared.rules import in_repo, on_file, run_command, when_file, when_repo
 
 
 RULES = {

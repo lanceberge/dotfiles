@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from .report import finding
+from shared.report import finding
 
 
 READER = Path(__file__).with_name("elisp_declarations.el")

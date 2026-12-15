@@ -10,7 +10,7 @@ Run the two thermo review passes as async background subagents in parallel, then
 
 ## Workflow
 
-1. Determine the review scope from the user request, PR, current branch, or relevant changed files.
+1. Determine the review scope from the user request, or if none is given, then review the `jj diff --git -r master..@`. Use `main` instead of `master` if there's no master.
 2. Gather the diff and any file/context excerpts needed for reviewers to evaluate the change without guessing.
 3. Launch both reviewers in parallel. Use the first two distinct available models from `interrogate reviewers` in `~/.cursor/rules/pstack-models.mdc`, in role order with their configured efforts. If needed, use other available models and disclose substitutions. Use `run_in_background: true` and the named subagent types where supported. Otherwise use general-purpose subagents with the corresponding skill. Resolve paths relative to this file.
    - `subagent_type: "thermo-nuclear-review-subagent"` with `../thermo-nuclear-review/SKILL.md` for bugs, breakages, security, devex regressions, feature-flag leaks, and other branch-audit risks.

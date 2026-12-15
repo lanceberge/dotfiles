@@ -5,10 +5,10 @@ description: Run compact lint feedback in poteto-full or when asked for a lint l
 
 # Lint loop
 
-Skip read-only tasks. From the project root, run the same pipeline on every pass. Feedback defaults to changed lines from `trunk()` to `@`. For a per-repo whole-repo default, add `when_repo("~/path/to/repo", jj_diff=False)` to `REPO_RULES` in `~/dotfiles/bin/pr_lint`.
+Skip read-only tasks. From the project root, run the same pipeline on every pass. Feedback defaults to changed lines from `trunk()` to `@`. For a per-repo whole-repo default, add `when_repo("~/path/to/repo", jj_diff=False)` to `REPO_RULES` in `~/dotfiles/agents/linters/pr_lint`.
 
 ```sh
-~/dotfiles/bin/pr_lint --json | ~/dotfiles/bin/lint_feedback
+~/dotfiles/agents/linters/pr_lint --json | ~/dotfiles/agents/linters/lint_feedback
 ```
 
 If the user requests whole-repo linting, pass `--whole-repo` to `lint_feedback` on every pass and include findings anywhere in the repo. Findings are advisory.

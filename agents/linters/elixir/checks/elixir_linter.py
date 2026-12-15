@@ -8,9 +8,9 @@ import shutil
 import subprocess
 import tempfile
 
-from .lines import check_length
-from .report import MissingTool, finding
-from .rules import project_files
+from shared.lines import check_length
+from shared.report import MissingTool, finding
+from shared.rules import project_files
 
 
 HELPER = Path(__file__).with_name("elixir_linter.exs")

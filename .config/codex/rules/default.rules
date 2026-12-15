@@ -28,3 +28,4 @@ prefix_rule(pattern=["mv", "lisp/emacs-lisp-extensions.el", "lisp/emacs-lisp-ext
 prefix_rule(pattern=["/usr/bin/zsh", "-lc", "find docs -maxdepth 3 -type f 2>/dev/null | sort"], decision="allow")
 prefix_rule(pattern=["curl", "-sS", "--get"], decision="allow")
 prefix_rule(pattern=["curl", "-sS", "-L"], decision="allow")
+prefix_rule(pattern=["/usr/bin/zsh", "-lc", "d=/tmp/grafana-test.JvAAc36T; node \"$d/browser.cjs\" login; MIX_ENV=test MIX_TEST_PARTITION=grafana_jvaa mix precommit > \"$d/precommit.log\" 2>&1; result=$?; tail -18 \"$d/precommit.log\"; exit \"$result\""], decision="allow")

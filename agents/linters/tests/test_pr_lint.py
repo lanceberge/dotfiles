@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 
-PR_LINT = Path(__file__).resolve().parents[2] / "pr_lint"
+PR_LINT = Path(__file__).resolve().parents[1] / "pr_lint"
 
 
 class PrLintLauncher(unittest.TestCase):

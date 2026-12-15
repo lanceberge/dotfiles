@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/dotfiles/bin/agents/block-git-use-jj.sh"
+            "command": "$HOME/dotfiles/agents/blocked-command-hook.sh"
           }
         ]
       }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/dotfiles/bin/agents/stop_hook.sh"
+            "command": "$HOME/dotfiles/agents/formatters/format_hook.sh"
           },
           {
             "type": "command",

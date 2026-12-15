@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from linters.report import location_key
+from shared.report import location_key
 
 
 def working_copy_ranges():
