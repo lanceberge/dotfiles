@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
+from .lines import check_length, line_count
 from .report import MissingTool, finding
 from .rules import project_files
 
@@ -86,11 +87,6 @@ def relative_path(filename):
     return str(path.relative_to(Path.cwd()) if path.is_absolute() else path)
 
 
-def line_count(path):
-    with open(path, "rb") as source:
-        return sum(1 for _ in source)
-
-
 class Lint:
     def __init__(self, targets, fix):
         self.module, = targets
@@ -145,11 +141,7 @@ class Lint:
                               end_line=line_count(path), value=record["difficulty"], limit=80)
 
     def lines(self):
-        for path in self.paths:
-            if not path.endswith("_test.go") and (count := line_count(path)) > 499:
-                yield finding(path, 1, "lines", "Maximum file length is 499 lines.",
-                              "Split this file into smaller, cohesive files.",
-                              end_line=count, value=count, limit=499)
+        return check_length(path for path in self.paths if not path.endswith("_test.go"))
 
     @cached_property
     def functions(self):
