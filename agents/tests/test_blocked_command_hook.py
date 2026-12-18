@@ -8,17 +8,31 @@ HOOK = Path(__file__).resolve().parents[1] / "blocked-command-hook.sh"
 
 
 class BlockedCommandHook(unittest.TestCase):
-    def check_command(self, command, status, field="command"):
+    def check_command(self, command, status, field="command", tool_name=None):
         with self.subTest(command=command):
+            event = {"tool_input": {field: command}}
+            if tool_name is not None:
+                event["tool_name"] = tool_name
             result = subprocess.run(
                 [HOOK],
-                input=json.dumps({"tool_input": {field: command}}),
+                input=json.dumps(event),
                 text=True,
                 capture_output=True,
             )
             self.assertEqual(result.returncode, status, result.stderr)
             if status == 2:
                 self.assertIn("Blocked", result.stderr)
+
+    def test_named_events_apply_shell_rules_only_to_bash(self):
+        patch = """*** Begin Patch
+*** Add File: command.exs
++command = fn ->
++  "mix test"
++end
++command.()
+*** End Patch"""
+        self.check_command(patch, 0, tool_name="apply_patch")
+        self.check_command("mix ecto.reset", 2, tool_name="Bash")
 
     def test_ecto_tasks_require_test_env(self):
         for task in ("migrate", "rollback", "reset", "tenant.migrate", "safe_rollback", "db.reset"):

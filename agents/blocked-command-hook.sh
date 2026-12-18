@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -o pipefail
 
-command=$(jq -r '.tool_input.command // .tool_input.cmd // empty') || exit 1
+command=$(jq -r '
+    select((.tool_name // "Bash") == "Bash")
+    | .tool_input.command // .tool_input.cmd // empty
+') || exit 1
 [[ $command == *git* || $command == *mix* ]] || exit 0
 
 commands=$(shfmt --to-json <<<"$command" | jq -r '
