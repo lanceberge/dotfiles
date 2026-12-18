@@ -1,9 +1,39 @@
-[job, output] = System.argv()
-paths = IO.read(:eof) |> JSON.decode!()
+[job, output | selected] = System.argv()
+external = ~w(credo cyclomatic dupl)
 
-if job in ["credo", "cyclomatic", "dupl", "setup"] do
+paths =
+  if job == "setup" do
+    []
+  else
+    args =
+      ~w(--no-config --files --null --hidden --no-require-git --glob !{.git,.jj,.user-local,node_modules,.venv,elpaca,var,deps,_build})
+
+    case System.cmd("rg", args, stderr_to_stdout: true) do
+      {files, status} when status in [0, 1] ->
+        files
+        |> :binary.split(<<0>>, [:global, :trim_all])
+        |> Enum.filter(&(Path.extname(&1) in [".ex", ".exs"]))
+        |> Enum.sort()
+
+      {error, _status} ->
+        raise error
+    end
+  end
+
+if job in external and paths == [] do
+  File.write!(output, "[]")
+  System.halt(0)
+end
+
+if job in external or (job == "setup" and Enum.any?(selected, &(&1 in external))) do
+  missing_tools = fn ->
+    File.write!(output, JSON.encode!("Credo and ExDNA"))
+    System.halt(78)
+  end
+
+  if job != "setup", do: System.put_env("HEX_OFFLINE", "1")
   Mix.start()
-  if job != "setup" and not Code.ensure_loaded?(Hex), do: System.halt(78)
+  if job != "setup" and not Code.ensure_loaded?(Hex), do: missing_tools.()
 
   try do
     Mix.install([{:credo, "1.7.19"}, {:ex_dna, "1.6.0"}])
@@ -16,7 +46,7 @@ if job in ["credo", "cyclomatic", "dupl", "setup"] do
           _ -> false
         end
 
-      if job != "setup" and missing, do: System.halt(78)
+      if job != "setup" and missing, do: missing_tools.()
       reraise(error, __STACKTRACE__)
   end
 end
@@ -63,6 +93,25 @@ findings =
   case job do
     "setup" ->
       []
+
+    "lines" ->
+      limit = 499
+
+      for path <- paths,
+          not String.ends_with?(path, "_test.exs"),
+          count = Enum.count(File.stream!(path)),
+          count > limit do
+        %{
+          path: path,
+          line: 1,
+          end_line: count,
+          rule: "lines",
+          value: count,
+          limit: limit,
+          message: "Maximum file length is #{limit} lines.",
+          suggestion: "Split this file into smaller, cohesive files."
+        }
+      end
 
     "style" ->
       Code.require_file("elixir_style.exs", __DIR__)

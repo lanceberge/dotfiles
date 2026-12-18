@@ -18,8 +18,9 @@ defmodule PrLint.Style do
       locations = module_paths(path, modules)
       checks = Enum.flat_map(Macro.prewalker(tree), &check(&1, components))
       shapes = Enum.flat_map(modules, &map_shapes/1)
+      attrs = Enum.flat_map(modules, &component_attrs(&1, Path.dirname(path)))
 
-      for {meta, rule, message} <- locations ++ checks ++ shapes do
+      for {meta, rule, message} <- locations ++ checks ++ shapes ++ attrs do
         %{path: path, line: meta[:line], column: meta[:column], rule: rule, message: message}
       end
     end)
@@ -33,13 +34,137 @@ defmodule PrLint.Style do
   defp expressions({:__block__, _, expressions}), do: expressions
   defp expressions(expression), do: [expression]
 
-  defp component_use?({:use, _, [{:__aliases__, _, [:Phoenix, :Component]} | _]}), do: true
+  defp component_use?({:use, _, [{:__aliases__, _, parts} | _]})
+       when parts in [[:Phoenix, :Component], [Elixir, :Phoenix, :Component]],
+       do: true
 
-  defp component_use?({:use, _, [{:__aliases__, _, parts}, :html]}) do
-    String.ends_with?(Macro.to_string(List.last(parts)), "Web")
-  end
+  defp component_use?({:use, _, [{:__aliases__, _, parts}, :html]})
+       when parts in [[:AppWeb], [Elixir, :AppWeb]],
+       do: true
 
   defp component_use?(_), do: false
+
+  defp component_attrs({:defmodule, _, [_, [do: body]]}, dir) do
+    statements = expressions(body)
+    nested = Enum.flat_map(statements, &component_attrs(&1, dir))
+    roles = Enum.map(statements, &component_role/1)
+
+    if Enum.any?(roles) do
+      live? = Enum.any?(roles, &(&1 in [:live_view, :live_component]))
+      function_attrs(statements, live?, dir) ++ nested
+    else
+      nested
+    end
+  end
+
+  defp component_attrs(_, _), do: []
+
+  defp component_role({:use, _, [_, role]}) when role in [:html, :live_view, :live_component],
+    do: role
+
+  defp component_role({op, _, [module | _]}) when op in [:use, :import] do
+    case module_name(module) do
+      "Phoenix.Component" -> :html
+      "Phoenix.LiveView" -> :live_view
+      "Phoenix.LiveComponent" -> :live_component
+      _ -> nil
+    end
+  end
+
+  defp component_role(_), do: nil
+
+  defp function_attrs(statements, live?, dir) do
+    {clauses, _pending} = Enum.flat_map_reduce(statements, [], &component_clause/2)
+    templates = Enum.flat_map(statements, &embedded_components(&1, dir))
+    functions = Enum.group_by(clauses ++ templates, &elem(&1, 0))
+
+    for {name, [{_, meta, declarations, _} | _] = group} <- functions,
+        not (name == "render" and live?),
+        declarations != [] or Enum.any?(group, &elem(&1, 3)),
+        missing = missing_attrs(declarations),
+        missing != [] do
+      {meta, "component_attrs", "Declare #{Enum.join(missing, " and ")} for #{name}/1."}
+    end
+  end
+
+  defp component_clause({kind, _, _} = declaration, pending) when kind in [:attr, :slot],
+    do: {[], [declaration | pending]}
+
+  defp component_clause({kind, meta, [head | body]}, pending) when kind in [:def, :defp] do
+    case Macro.decompose_call(unguarded(head)) do
+      {name, [_]} ->
+        renders =
+          case body do
+            [opts] when is_list(opts) -> renders_template?(Keyword.get(opts, :do))
+            _ -> false
+          end
+
+        {[{Atom.to_string(name), meta, pending, renders}], []}
+
+      _ ->
+        {[], []}
+    end
+  end
+
+  defp component_clause(_, pending), do: {[], pending}
+
+  defp embedded_components({:embed_templates, meta, [pattern | options]}, dir)
+       when is_binary(pattern) do
+    for opts <- [List.first(options, [])],
+        is_list(opts) and Keyword.keyword?(opts),
+        root = Keyword.get(opts, :root) || ".",
+        is_binary(root) or match?({:__DIR__, _, _}, root),
+        suffix = Keyword.get(opts, :suffix) || "",
+        is_binary(suffix),
+        directory = if(is_binary(root), do: Path.expand(root, dir), else: dir),
+        path <- Path.wildcard(Path.join(directory, pattern <> ".heex")) do
+      name = path |> Path.basename() |> Path.rootname() |> Path.rootname()
+      {name <> suffix, meta, [], true}
+    end
+  end
+
+  defp embedded_components(_, _), do: []
+
+  defp renders_template?({:sigil_H, _, _}), do: true
+  defp renders_template?({:__block__, _, body}), do: renders_template?(List.last(body))
+
+  defp renders_template?({op, _, args})
+       when op in [:if, :unless, :case, :cond, :with] and is_list(args) do
+    Enum.any?(List.wrap(List.last(args)), fn
+      {key, value} when key in [:do, :else] -> renders_template?(value)
+      _ -> false
+    end)
+  end
+
+  defp renders_template?(clauses) when is_list(clauses) do
+    Enum.any?(clauses, fn
+      {:->, _, [_, body]} -> renders_template?(body)
+      _ -> false
+    end)
+  end
+
+  defp renders_template?(_), do: false
+
+  defp missing_attrs(declarations) do
+    valid =
+      Enum.map(declarations, fn
+        {:attr, _, [:class, :any, opts]} when is_list(opts) ->
+          if Keyword.fetch(opts, :default) == {:ok, nil}, do: :class
+
+        {:attr, _, [:rest, :global | _]} ->
+          :rest
+
+        _ ->
+          nil
+      end)
+
+    for {key, declaration} <- [
+          class: "attr(:class, :any, default: nil)",
+          rest: "attr(:rest, :global)"
+        ],
+        key not in valid,
+        do: declaration
+  end
 
   defp module_name(name), do: String.replace_prefix(Macro.to_string(name), "Elixir.", "")
 

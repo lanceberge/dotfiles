@@ -3,10 +3,14 @@
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from functools import cache
+import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 from types import ModuleType
+
+from .report import MissingTool, finding
 
 
 @dataclass(frozen=True)
@@ -27,7 +31,7 @@ class Rule:
         return self.repo is None or self.repo == Path.cwd()
 
     def available_jobs(self, name):
-        return self.adapter.JOBS if self.adapter else (name,)
+        return self.adapter.JOBS if self.adapter else self.jobs or (name,)
 
     def selected_jobs(self, name, requested, fix):
         available = self.available_jobs(name)
@@ -67,6 +71,27 @@ def project_files(*excluded):
 
 def on_file(pattern, *command):
     return Rule(command=command, pattern=pattern)
+
+
+def command_jobs(pattern, *command, jobs):
+    return Rule(command=command, pattern=pattern, jobs=jobs)
+
+
+def run_command_job(rule, job, *args):
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory) / "report.json"
+        try:
+            result = subprocess.run(
+                [*rule.command, job, output, *args], capture_output=True, text=True,
+            )
+        except FileNotFoundError as error:
+            raise MissingTool(rule.command[0]) from error
+        if result.returncode == 78 and output.is_file():
+            raise MissingTool(json.loads(output.read_text()))
+        if result.returncode:
+            raise RuntimeError((result.stdout + result.stderr).strip()
+                               or f"{rule.command[0]} exited {result.returncode}")
+        return [finding(**item) for item in json.loads(output.read_text())]
 
 
 def when_file(pattern, adapter, *, jobs=None):

@@ -7,15 +7,17 @@ from pathlib import Path
 import sys
 
 from elisp.checks import elisp_linter
-from elixir.checks import elixir_linter
 from go.checks import go_linter
 from shared.report import job_error, merge_jobs, run_job
-from shared.rules import in_repo, on_file, run_command, when_file, when_repo
+from shared.rules import command_jobs, in_repo, on_file, run_command, run_command_job, when_file, when_repo
 
 
 RULES = {
     "Go": when_file("./go.mod", go_linter),
-    "Elixir": when_file("./mix.exs", elixir_linter),
+    "Elixir": command_jobs(
+        "./mix.exs", "elixir", Path(__file__).resolve().parent / "elixir/checks/elixir_linter.exs",
+        jobs=("comments", "style", "cyclomatic", "credo", "dupl", "deadcode", "coverage", "lines"),
+    ),
     "Emacs Lisp": when_file("*.el", elisp_linter),
 
     # "ruff": on_file("*.py", "ruff", "check"),
@@ -41,12 +43,17 @@ def run(args):
             if args.command == "setup":
                 if adapter:
                     adapter.setup(names)
+                elif rule.jobs:
+                    run_command_job(rule, "setup", *names)
                 for job in names:
                     jobs[job] = merge_jobs(jobs.get(job), {"status": "ok"})
             elif adapter:
                 lint = adapter.Lint(targets, args.fix)
                 for job in names:
                     jobs[job] = merge_jobs(jobs.get(job), run_job(adapter.JOBS[job], lint))
+            elif rule.jobs:
+                for job in names:
+                    jobs[job] = merge_jobs(jobs.get(job), run_job(run_command_job, rule, job))
             else:
                 run_command(rule, targets)
                 jobs[name] = merge_jobs(jobs.get(name), {"status": "ok", "findings": []})

@@ -55,10 +55,10 @@ def merge_jobs(previous, current):
     return result
 
 
-def run_job(check, lint):
+def run_job(check, *args):
     findings = []
     try:
-        for item in check(lint):
+        for item in check(*args):
             findings.append((finding_key(item), item))
         result = {"status": "ok"}
     except Exception as error:
