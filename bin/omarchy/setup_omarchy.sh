@@ -2,37 +2,37 @@
 set -euo pipefail
 
 uninstall_packages=(
-	1password-beta
-	1password-cli
-	aether
-	cliamp
-	kdenlive
-	lazydocker
-	lazygit
-	libreoffice-fresh
-	localsend
-	obsidian
-	pinta
-	signal-desktop
-	typora
-	xournalpp
+    1password-beta
+    1password-cli
+    aether
+    cliamp
+    kdenlive
+    lazydocker
+    lazygit
+    libreoffice-fresh
+    localsend
+    obsidian
+    pinta
+    signal-desktop
+    typora
+    xournalpp
 )
 
 desktop_entries=(
-	"$HOME/.local/share/applications/Basecamp.desktop"
-	"$HOME/.local/share/applications/ChatGPT.desktop"
-	"$HOME/.local/share/applications/Cliamp.desktop"
-	"$HOME/.local/share/applications/Discord.desktop"
-	"$HOME/.local/share/applications/Docker.desktop"
-	"$HOME/.local/share/applications/Figma.desktop"
-	"$HOME/.local/share/applications/GitHub.desktop"
-	"$HOME/.local/share/applications/Google Contacts.desktop"
-	"$HOME/.local/share/applications/Google Maps.desktop"
-	"$HOME/.local/share/applications/Google Messages.desktop"
-	"$HOME/.local/share/applications/Google Photos.desktop"
-	"$HOME/.local/share/applications/HEY.desktop"
-	"$HOME/.local/share/applications/WhatsApp.desktop"
-	"$HOME/.local/share/applications/X.desktop"
+    "$HOME/.local/share/applications/Basecamp.desktop"
+    "$HOME/.local/share/applications/ChatGPT.desktop"
+    "$HOME/.local/share/applications/Cliamp.desktop"
+    "$HOME/.local/share/applications/Discord.desktop"
+    "$HOME/.local/share/applications/Docker.desktop"
+    "$HOME/.local/share/applications/Figma.desktop"
+    "$HOME/.local/share/applications/GitHub.desktop"
+    "$HOME/.local/share/applications/Google Contacts.desktop"
+    "$HOME/.local/share/applications/Google Maps.desktop"
+    "$HOME/.local/share/applications/Google Messages.desktop"
+    "$HOME/.local/share/applications/Google Photos.desktop"
+    "$HOME/.local/share/applications/HEY.desktop"
+    "$HOME/.local/share/applications/WhatsApp.desktop"
+    "$HOME/.local/share/applications/X.desktop"
 )
 
 sudo pacman -Rns "${uninstall_packages[@]}"
@@ -43,30 +43,33 @@ gh release download nightly --pattern 'expert_linux_amd64' --repo expert-lsp/exp
 chmod +x ~/.local/bin/expert_linux_amd64
 
 install_packages=(
-	difftastic
-	elixir
-	erlang-public_key
-	erlang-ssl
-	extra/bash-language-server
-	hunspell
-	hunspell-en_us
-	inotify-tools
-	isync
-	jujutsu
-	mstmp
-	notmuch
-	pastel
-	postgresql
-	shfmt
-	typst
-	bun
+    aws-cli-v2
+    bun
+    difftastic
+    elixir
+    erlang-public_key
+    erlang-ssl
+    extra/bash-language-server
+    hunspell
+    hunspell-en_us
+    inotify-tools
+    isync
+    jujutsu
+    mstmp
+    notmuch
+    pastel
+    postgresql
+    python-ruamel-yaml
+    shfmt
+    terraform
+    typst
 )
 pacman -S "${install_packages[@]}"
 rm ~/.local/share/omarchy/default/hypr/bindings/tiling-v2.conf
 
 aur_install_packages=(
-	"watchman-bin"
-	"kanata-bin"
+    watchman-bin
+    kanata-bin
 )
 
 yay -S "${aur_install_packages[@]}"

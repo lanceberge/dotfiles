@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""List applicable resources from the public and private agent catalogs."""
+
+import argparse
+import os
+import runpy
+import subprocess
+import sys
+from functools import cache
+from pathlib import Path
+
+from linters.shared.rules import Rule
+from ruamel.yaml import YAML
+
+PUBLIC = Path(__file__).resolve().with_name("resource_catalog.py")
+PRIVATE = Path.home() / "priv-agents/agents/resource_catalog.py"
+LOCATOR = {"file": "path", "web": "url", "command": "command"}
+
+
+def string_list(value, field):
+    if not isinstance(value, (list, tuple)) or not all(
+        isinstance(item, str) and item.strip() for item in value
+    ):
+        raise ValueError(f"{field} must be a list of strings")
+    return value
+
+
+def load_catalog():
+    resources = {}
+    rules = []
+    for path in (PUBLIC, PRIVATE):
+        if path == PRIVATE and not path.exists():
+            continue
+        catalog = runpy.run_path(str(path))
+        for name, source in catalog.get("RESOURCES", {}).items():
+            if name in resources:
+                raise ValueError(f"{path}: duplicate resource {name!r}")
+            locator = LOCATOR.get(source.get("type"))
+            if not locator or not all(
+                isinstance(source.get(key), str) and source[key].strip()
+                for key in (locator, "title", "use_when")
+            ):
+                raise ValueError(f"{path}: invalid resource {name!r}")
+            if locator == "command" and source.get("result") not in ("paths", "text"):
+                raise ValueError(f"{path}: {name!r} needs result 'paths' or 'text'")
+            resources[name] = source
+        for rule in catalog.get("RULES", []):
+            extra = rule.keys() - {"refs", "fetch", "tags", "on_file", "in_repo"}
+            if extra:
+                raise ValueError(
+                    f"{path}: unknown rule fields: {', '.join(sorted(extra))}"
+                )
+            if not string_list(rule.get("refs"), "refs"):
+                raise ValueError(f"{path}: rule needs at least one ref")
+            tags = string_list(rule.get("tags", []), "tags")
+            if rule.get("fetch") not in ("always", "on-match", "on-request"):
+                raise ValueError(f"{path}: unknown fetch rule {rule.get('fetch')!r}")
+            if rule["fetch"] == "on-match" and not tags:
+                raise ValueError(f"{path}: on-match needs at least one tag")
+            if "on_file" in rule and not string_list(rule["on_file"], "on_file"):
+                raise ValueError(f"{path}: on_file needs at least one pattern")
+            if "in_repo" in rule and not isinstance(rule["in_repo"], str):
+                raise ValueError(f"{path}: in_repo needs a repo path")
+            rules.append(rule)
+    for rule in rules:
+        for ref in rule["refs"]:
+            if ref not in resources:
+                raise ValueError(f"Unknown resource {ref!r}")
+    return resources, rules
+
+
+def workspace_root():
+    for command in (
+        ["jj", "--ignore-working-copy", "workspace", "root"],
+        ["git", "rev-parse", "--show-toplevel"],
+    ):
+        try:
+            process = subprocess.run(command, check=False, capture_output=True)
+        except FileNotFoundError:
+            continue
+        if process.returncode == 0:
+            return Path(os.fsdecode(process.stdout.removesuffix(b"\n"))).resolve()
+    return None
+
+
+@cache
+def matches_file(pattern):
+    return bool(Rule(pattern=pattern).targets())
+
+
+def applies(rule, root):
+    if "in_repo" in rule and Path(rule["in_repo"]).expanduser().resolve() != root:
+        return False
+    if "on_file" in rule:
+        return root is not None and any(
+            matches_file(pattern) for pattern in rule["on_file"]
+        )
+    return True
+
+
+def describe(source, deferred):
+    kind = source["type"]
+    locator = LOCATOR[kind]
+    entry = {"type": kind, locator: source[locator]}
+    if kind == "file":
+        entry["path"] = str(Path(entry["path"]).expanduser().resolve())
+    if kind == "command":
+        entry.update(cwd=str(Path.cwd()), result=source["result"])
+    if deferred:
+        entry.update(title=source["title"], use_when=source["use_when"])
+    return entry
+
+
+def select(args):
+    resources, rules = load_catalog()
+    root = workspace_root()
+    if root:
+        os.chdir(root)
+    rules = [rule for rule in rules if applies(rule, root)]
+    tags = sorted({tag for rule in rules for tag in rule.get("tags", [])})
+    if args.listing == "tags":
+        return tags
+
+    requested = (
+        {tag.strip() for tag in args.tags.split(",")}
+        if args.tags is not None
+        else set()
+    )
+    if "" in requested:
+        raise ValueError("--tags needs a comma-separated list of tag names")
+    unknown = requested.difference(tags)
+    if unknown:
+        raise ValueError(f"Unknown tags: {', '.join(sorted(unknown))}")
+    selected = {}
+    for rule in rules:
+        if requested and requested.isdisjoint(rule.get("tags", [])):
+            continue
+        fetch = rule["fetch"] == "always" or (
+            bool(requested) and rule["fetch"] == "on-match"
+        )
+        for ref in rule["refs"]:
+            selected[ref] = fetch or selected.get(ref, False)
+
+    output = {"fetch": [], "references": []}
+    for ref, fetch in selected.items():
+        output["fetch" if fetch else "references"].append(
+            describe(resources[ref], not fetch)
+        )
+    return output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(required=True)
+    listings = commands.add_parser("list").add_subparsers(dest="listing", required=True)
+    listings.add_parser("tags", help="List tags available in the current directory")
+    resources = listings.add_parser("resources", help="List applicable resources")
+    resources.add_argument("--tags", help="Match any of these comma-separated tags")
+    args = parser.parse_args()
+    try:
+        output = select(args)
+    except (ValueError, OSError, SyntaxError, RuntimeError) as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
+    yaml = YAML()
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    yaml.dump(output, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()
