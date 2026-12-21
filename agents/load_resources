@@ -2,6 +2,7 @@
 """List applicable resources from the public and private agent catalogs."""
 
 import argparse
+import json
 import os
 import runpy
 import subprocess
@@ -14,7 +15,30 @@ from ruamel.yaml import YAML
 
 PUBLIC = Path(__file__).resolve().with_name("resource_catalog.py")
 PRIVATE = Path.home() / "priv-agents/agents/resource_catalog.py"
-LOCATOR = {"file": "path", "web": "url", "command": "command"}
+LOCATOR = {"file": "path", "web": "url", "command": "command", "in_repo": "filename"}
+
+
+def run_lookup(command):
+    process = subprocess.run(command, check=False, capture_output=True)
+    if process.returncode:
+        detail = (
+            os.fsdecode(process.stderr).strip() or f"exit status {process.returncode}"
+        )
+        raise RuntimeError(f"{command[0]} lookup failed: {detail}")
+    return os.fsdecode(process.stdout)
+
+
+def find_file_in_repo(filename):
+    literal = "".join("\\" + c if c in "\\*?[]{}" else c for c in filename)
+    pattern = "**/" + literal
+    fileset = "glob:" + json.dumps(pattern, ensure_ascii=False)
+    try:
+        output = run_lookup(
+            ["jj", "file", "list", "-T", r'path.display() ++ "\0"', fileset]
+        )
+    except (FileNotFoundError, RuntimeError):
+        output = run_lookup(["git", "ls-files", "-z", "--", ":(glob)" + pattern])
+    return [path for path in output.split("\0") if path and Path(path).is_file()]
 
 
 def string_list(value, field):
@@ -41,8 +65,19 @@ def load_catalog():
                 for key in (locator, "title", "use_when")
             ):
                 raise ValueError(f"{path}: invalid resource {name!r}")
-            if locator == "command" and source.get("result") not in ("paths", "text"):
-                raise ValueError(f"{path}: {name!r} needs result 'paths' or 'text'")
+            if locator == "command" and source.setdefault("result", "text") not in (
+                "paths",
+                "text",
+            ):
+                raise ValueError(f"{path}: {name!r} result must be 'paths' or 'text'")
+            if locator == "filename":
+                filename = source["filename"]
+                if (
+                    Path(filename).name != filename
+                    or filename == ".."
+                    or any(char in filename for char in "\0\r\n")
+                ):
+                    raise ValueError(f"{path}: {name!r} needs a single filename")
             resources[name] = source
         for rule in catalog.get("RULES", []):
             extra = rule.keys() - {"refs", "fetch", "tags", "on_file", "in_repo"}
@@ -100,15 +135,31 @@ def applies(rule, root):
 
 def describe(source, deferred):
     kind = source["type"]
-    locator = LOCATOR[kind]
-    entry = {"type": kind, locator: source[locator]}
-    if kind == "file":
-        entry["path"] = str(Path(entry["path"]).expanduser().resolve())
-    if kind == "command":
-        entry.update(cwd=str(Path.cwd()), result=source["result"])
-    if deferred:
-        entry.update(title=source["title"], use_when=source["use_when"])
-    return entry
+    metadata = (
+        {"title": source["title"], "use_when": source["use_when"]} if deferred else {}
+    )
+    if kind == "in_repo":
+        paths = find_file_in_repo(source["filename"])
+    elif kind == "command" and source["result"] == "paths":
+        paths = run_lookup(["sh", "-c", source["command"]]).splitlines()
+    elif kind == "file":
+        paths = [source["path"]]
+    elif kind == "web":
+        return [{"type": "web", "url": source["url"], **metadata}]
+    else:
+        return [
+            {
+                "type": "command",
+                "command": source["command"],
+                "result": "text",
+                **metadata,
+            }
+        ]
+    return [
+        {"type": "file", "path": str(Path(path).expanduser().resolve()), **metadata}
+        for path in paths
+        if path
+    ]
 
 
 def select(args):
@@ -116,7 +167,12 @@ def select(args):
     root = workspace_root()
     if root:
         os.chdir(root)
-    rules = [rule for rule in rules if applies(rule, root)]
+    else:
+        for rule in rules:
+            rule["refs"] = [
+                ref for ref in rule["refs"] if resources[ref]["type"] != "in_repo"
+            ]
+    rules = [rule for rule in rules if rule["refs"] and applies(rule, root)]
     tags = sorted({tag for rule in rules for tag in rule.get("tags", [])})
     if args.listing == "tags":
         return tags
@@ -143,7 +199,7 @@ def select(args):
 
     output = {"fetch": [], "references": []}
     for ref, fetch in selected.items():
-        output["fetch" if fetch else "references"].append(
+        output["fetch" if fetch else "references"].extend(
             describe(resources[ref], not fetch)
         )
     return output
@@ -162,6 +218,7 @@ def main():
     except (ValueError, OSError, SyntaxError, RuntimeError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
     yaml = YAML()
+    yaml.width = 4096
     yaml.indent(mapping=2, sequence=4, offset=2)
     yaml.dump(output, sys.stdout)
 

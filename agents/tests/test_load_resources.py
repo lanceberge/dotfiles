@@ -95,6 +95,7 @@ RULES = [
 """)
         self.assertNotIn("checkout", self.listing("tags", cwd=nested))
         (nested / "checkout.tsx").touch()
+        (nested / "thing.ex").touch()
         self.assertIn("checkout", self.listing("tags", cwd=nested))
         self.assertNotIn("checkout", self.listing("tags"))
         args = ("resources", "--tags", "checkout, forms")
@@ -104,15 +105,75 @@ RULES = [
         self.assertEqual(fetch.count({"type": "web", "url": FORMS + "labels/"}), 1)
         self.assertIn({"type": "file", "path": str(project / "docs/ui.md")}, fetch)
         self.assertIn(
-            {
-                "type": "command",
-                "command": "jj file list | grep thing.ex",
-                "result": "paths",
-                "cwd": str(project),
-            },
+            {"type": "file", "path": str(nested / "thing.ex")},
             fetch,
         )
         self.assertEqual([entry["url"] for entry in result["references"]], [FORMS])
+
+    def test_repo_document_matches_literal_filename_in_git_and_jj(self):
+        filename = "Team's release [2].md"
+        self.catalog(f"""
+RESOURCES = {{"guide": dict(type="in_repo", filename={filename!r}, title="Release guide",
+                           use_when="Prepare a release.")}}
+RULES = [dict(refs=["guide"], fetch="on-request", tags=["release"])]
+""")
+        self.assertNotIn("release", self.listing("tags"))
+        for vcs in ("git", "jj"):
+            with self.subTest(vcs=vcs):
+                project = self.home / vcs
+                docs = project / "docs"
+                docs.mkdir(parents=True)
+                init = ["git", "init"] if vcs == "git" else ["jj", "git", "init"]
+                subprocess.run(
+                    init, cwd=project, env=self.env, capture_output=True, check=True
+                )
+                (docs / filename).touch()
+                (docs / "Team's release 2.md").touch()
+                (project / filename).touch()
+                if vcs == "git":
+                    subprocess.run(
+                        ["git", "add", "."], cwd=project, env=self.env, check=True
+                    )
+                listing = self.listing("resources", "--tags", "release", cwd=docs)
+                self.assertCountEqual(
+                    listing["references"],
+                    [
+                        {
+                            "type": "file",
+                            "path": str(directory / filename),
+                            "title": "Release guide",
+                            "use_when": "Prepare a release.",
+                        }
+                        for directory in (project, docs)
+                    ],
+                )
+                for directory in (project, docs):
+                    (directory / filename).unlink()
+                self.assertEqual(
+                    self.listing("resources", "--tags", "release", cwd=docs),
+                    {"fetch": [], "references": []},
+                )
+
+    def test_command_result_defaults_to_text(self):
+        source = {
+            "type": "command",
+            "command": "exit 1",
+            "title": "Example",
+            "use_when": "Testing.",
+        }
+        for fields in ({}, {"result": "text"}):
+            with self.subTest(fields=fields):
+                self.catalog(
+                    f"RESOURCES = {{'example': {source | fields!r}}}\n"
+                    "RULES = [dict(refs=['example'], fetch='on-match', tags=['test'])]"
+                )
+                listing = self.listing("resources", "--tags", "test")
+                self.assertEqual(
+                    listing["fetch"],
+                    [
+                        {"type": "command", "command": "exit 1", "result": "text"},
+                    ],
+                )
 
     def test_unknown_input_and_ambiguous_catalog_fail(self):
         for args in [("tags", "missing"), ("resources", "--tags", "typo")]:
