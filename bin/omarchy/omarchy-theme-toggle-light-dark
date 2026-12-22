@@ -4,8 +4,8 @@ set -euo pipefail
 
 light_theme="ochre-light"
 dark_theme="matte-black"
-colors_file="$HOME/.config/omarchy/current/theme/colors.toml"
-theme_name_file="$HOME/.config/omarchy/current/theme.name"
+colors_file="$HOME/.local/state/omarchy/current/theme/colors.toml"
+theme_name_file="$HOME/.local/state/omarchy/current/theme.name"
 
 current_background() {
     awk -F'"' '$1 ~ "^background[[:space:]]*=" { print $2; exit }' "$colors_file"
