@@ -65,7 +65,11 @@ install_packages=(
     typst
 )
 pacman -S "${install_packages[@]}"
-rm ~/.local/share/omarchy/default/hypr/bindings/tiling-v2.conf
+mkdir -p "$HOME/.config/hypr"
+hypr_config="$HOME/dotfiles/.config/hypr/hyprland.lua"
+if [[ $(readlink "$HOME/.config/hypr/hyprland.lua") != "$hypr_config" ]]; then
+    ln -sT --backup=numbered "$hypr_config" "$HOME/.config/hypr/hyprland.lua"
+fi
 
 aur_install_packages=(
     watchman-bin
@@ -127,6 +131,7 @@ ln -sfn "$HOME/dotfiles/bin/omarchy/applications/emacs-31.desktop" "$HOME/.local
 
 mkdir -p "$HOME/.local/state/omarchy/toggles"
 touch "$HOME/.local/state/omarchy/toggles/screensaver-off"
+omarchy-toggle-bar on
 rm -f "$HOME/.local/state/omarchy/toggles/hypr/single-window-aspect-ratio.conf"
 # systemctl --user disable --now emacs.service #maybe?
 

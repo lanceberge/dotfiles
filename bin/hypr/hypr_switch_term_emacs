@@ -79,9 +79,9 @@ focus_emacs() {
     )"
 
     if [ -n "$address" ]; then
-        hyprctl dispatch focuswindow "address:$address" >/dev/null
+        hyprctl dispatch "hl.dsp.focus({ window = 'address:$address' })" >/dev/null
     else
-        hyprctl dispatch workspace 2 >/dev/null
+        hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })' >/dev/null
         emacs >/dev/null 2>&1 &
     fi
 }

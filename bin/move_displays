@@ -11,6 +11,6 @@ fi
 
 WORKSPACES=$(hyprctl workspaces -j | jq -r '.[] | .id')
 for ws in $WORKSPACES; do
-    hyprctl dispatch moveworkspacetomonitor "$ws $TARGET_MONITOR"
+    hyprctl dispatch "hl.dsp.workspace.move({ workspace = $ws, monitor = '$TARGET_MONITOR' })"
     echo "Moved workspace $ws to $TARGET_MONITOR"
 done

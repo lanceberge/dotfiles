@@ -1,0 +1,6 @@
+hl.on("hyprland.start", function()
+    hl.exec_cmd("~/dotfiles/bin/move_displays")
+    hl.exec_cmd("alacritty", { workspace = "1 silent" })
+    hl.exec_cmd('emacsclient -c -n --alternate-editor=""', { workspace = "2 silent" })
+    hl.exec_cmd("chromium", { workspace = "3 silent" })
+end)

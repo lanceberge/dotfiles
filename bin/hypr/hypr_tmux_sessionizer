@@ -101,5 +101,5 @@ if ! has_session "$session_name"; then
     hydrate "$session_name" "$target_dir"
 fi
 
-hyprctl dispatch focuswindow "address:$alacritty_addr" >/dev/null
+hyprctl dispatch "hl.dsp.focus({ window = 'address:$alacritty_addr' })" >/dev/null
 tmux switch-client -c "$client_tty" -t "$session_name"

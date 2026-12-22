@@ -6,9 +6,9 @@ class=$(hyprctl activewindow -j | jq -r '.class | ascii_downcase')
 
 case "$class" in
 chromium)
-    hyprctl dispatch sendshortcut "CTRL,F4,activewindow"
+    hyprctl dispatch 'hl.dsp.send_shortcut({ mods = "CTRL", key = "F4" })'
     ;;
 *)
-    hyprctl dispatch sendshortcut "CTRL,W,activewindow"
+    hyprctl dispatch 'hl.dsp.send_shortcut({ mods = "CTRL", key = "W" })'
     ;;
 esac
