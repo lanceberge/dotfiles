@@ -52,6 +52,7 @@ Iterate until the user approves the breakdown.
 
 For each approved slice, publish the issues as markdown files to `$(~/dotfiles/agents/project_priv_dir.sh)/plans/<plan_name>/issues`. The <plan_name> will either be the subdirectory of the plan.md file you found or that the user sent you, or if neither existed then determine a concise name that summarizes the work being done. Then commit and push the issues using:
 
+`cd $(~/dotfiles/agents/project_priv_dir.sh)`
 `jj commit -m 'issues for <plan name>'`
 `jj git fetch`
 `jj rebase -s @- -d master`
@@ -59,27 +60,10 @@ For each approved slice, publish the issues as markdown files to `$(~/dotfiles/a
 
 Publish issues in dependency order (blockers first) so you can reference real issue identifiers in the "Blocked by" field.
 
-<issue-template>
-## Parent
+Follow the exact template at ~/priv-agents/templates/issue.md. Fill in every section.
 
-A reference to the parent issue on the issue tracker (if the source was an existing issue, otherwise omit this section).
+Then send the user the local paths to the files you wrote
 
 ## What to build
 
-A concise description of this vertical slice. Describe the end-to-end behavior, not layer-by-layer implementation. Each issue should contain enough info that a junior developer can implement that with no other context.
-
-Avoid specific file paths or code snippets — they go stale fast. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it here and note briefly that it came from a prototype. Trim to the decision-rich parts — not a working demo, just the important bits.
-
-## Acceptance criteria
-
-- [ ] Criterion 1
-- [ ] Criterion 2
-- [ ] Criterion 3
-
-## Blocked by
-
-- A reference to the blocking ticket (if any)
-
-Or "None - can start immediately" if no blockers.
-
-</issue-template>
+A comprehensive description of this vertical slice. Each issue should be sufficiently self-contained that a junior developer can implement exactly what the user expects with no other context than this issue document.

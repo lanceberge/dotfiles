@@ -1,5 +1,5 @@
 ---
-name: prove me wrong
+name: prove-me-wrong
 description: prove me wrong
 disable-model-invocation: true
 ---
