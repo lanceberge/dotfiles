@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 set -o pipefail
 
-command=$(jq -r '
-    select((.tool_name // "Bash") == "Bash")
-    | .tool_input.command // .tool_input.cmd // empty
-') || exit 1
-[[ $command == *git* || $command == *mix* ]] || exit 0
+command=$(python3 "$(dirname -- "${BASH_SOURCE[0]}")/check-private-path.py") || exit 2
+[[ $command == *git* || $command == *mix* || $command == *ssh* ]] || exit 0
 
 commands=$(shfmt --to-json <<<"$command" | jq -r '
     def word: [.Parts[]? | if .Type == "DblQuoted" then word else .Value // "?" end] | join("");
@@ -29,6 +26,11 @@ while IFS=$'\t' read -ra words; do
 
     if [[ ${1##*/} == git ]]; then
         echo "Blocked: use jj (jujutsu) for version control instead" >&2
+        exit 2
+    fi
+
+    if [[ ${1##*/} == ssh* ]]; then
+        echo "Blocked: command name starts with ssh" >&2
         exit 2
     fi
 

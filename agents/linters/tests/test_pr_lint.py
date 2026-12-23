@@ -24,7 +24,7 @@ class PrLintLauncher(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "unavailable")
 
-    def run_rules(self, *args, repo="../elsewhere"):
+    def run_rules(self, *args, repo="../elsewhere", workdir="."):
         script = """
 import runpy, sys
 from pathlib import Path
@@ -34,7 +34,7 @@ app = runpy.run_path(str(launcher))
 record = [sys.executable, "-c", "import sys; print(*sys.argv[1:], file=open('calls', 'a'))"]
 on_file, in_repo = app["on_file"], app["in_repo"]
 when_file, when_repo = app["when_file"], app["when_repo"]
-app["REPO_RULES"].append(when_repo(sys.argv.pop(1), jj_diff=False))
+app["REPO_RULES"].append(when_repo(sys.argv.pop(1), workdir=sys.argv.pop(1), jj_diff=False))
 app["RULES"].update({
     "Go": when_file("./go.mod", app["go_linter"], jobs=("lines",)),
     "Emacs Lisp": when_file("*.el", app["elisp_linter"], jobs=["declarations"]),
@@ -48,11 +48,35 @@ app["RULES"].update({
 sys.exit(app["main"]())
 """
         return subprocess.run(
-            [sys.executable, "-c", script, str(PR_LINT), repo, "--json", *args],
+            [
+                sys.executable,
+                "-c",
+                script,
+                str(PR_LINT),
+                repo,
+                workdir,
+                "--json",
+                *args,
+            ],
             cwd=self.root,
             text=True,
             capture_output=True,
         )
+
+    def test_repo_workdir_selects_nested_project_and_reports_paths_from_root(self):
+        project = self.root / "nested"
+        project.mkdir()
+        (project / "go.mod").write_text("module test\n")
+        (project / "main.go").write_text("package test\n// nested\n")
+        (self.root / "outside.go").write_text("package test\n// outside\n")
+        result = self.run_rules("--jobs", "comments,once", repo=".", workdir="nested")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        jobs = json.loads(result.stdout)["jobs"]
+        self.assertEqual(
+            [item["path"] for item in jobs["comments"]["findings"]], ["nested/main.go"]
+        )
+        self.assertNotIn("jj_diff", jobs["comments"])
+        self.assertEqual((project / "calls").read_text(), "once\n")
 
     def test_repo_and_file_rules_compose(self):
         (self.root / "src").mkdir()

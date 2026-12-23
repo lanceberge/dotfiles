@@ -2,8 +2,10 @@
 """Run project lint jobs on the current files. Findings are advisory."""
 
 import argparse
+from contextlib import chdir
 import json
 from pathlib import Path
+import runpy
 import sys
 
 from elisp.checks import elisp_linter
@@ -25,10 +27,11 @@ RULES = {
     # "shellcheck": in_repo("~/dotfiles", on_file("bin/*.sh", "shellcheck")),
 }
 
-REPO_RULES = []
+PRIVATE_RULES = Path.home() / "priv-agents/agents/lint_rules.py"
+REPO_RULES = runpy.run_path(str(PRIVATE_RULES))["REPO_RULES"] if PRIVATE_RULES.is_file() else []
 
 
-def run(args):
+def run_jobs(args, repo_root):
     requested = {name.strip() for name in args.jobs.split(",")} if args.jobs else set()
     jobs = {}
     for name, rule in RULES.items():
@@ -37,7 +40,7 @@ def run(args):
         if not names:
             continue
         try:
-            targets = rule.targets()
+            targets = rule.targets(repo_root)
             if not targets:
                 continue
             if args.command == "setup":
@@ -63,9 +66,25 @@ def run(args):
 
     for unknown in sorted(requested - jobs.keys()):
         jobs[unknown] = job_error(f"Unknown or unavailable job: {unknown}")
-    jj_diff = next((rule.jj_diff for rule in REPO_RULES if rule.root == Path.cwd()), True)
-    if not args.command and jj_diff:
-        for job in jobs.values():
+    return jobs
+
+
+def run(args):
+    root = Path.cwd()
+    repo = next((rule for rule in REPO_RULES if rule.root == root), None)
+    workdir = repo.workdir if repo else Path(".")
+    try:
+        with chdir(root / workdir):
+            jobs = run_jobs(args, root)
+    except OSError as error:
+        return {"status": "error", "jobs": {"project": job_error(error)}}
+    for job in jobs.values():
+        if workdir != Path("."):
+            for item in job.get("findings", []):
+                for key in ("path", "source_path"):
+                    if key in item:
+                        item[key] = str(workdir / item[key])
+        if not args.command and (repo is None or repo.jj_diff):
             job["jj_diff"] = True
     status = "ok" if jobs else "unavailable"
     if any(job["status"] == "error" for job in jobs.values()):
@@ -95,7 +114,7 @@ def print_report(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "For grouped agent feedback pipe --json into lint_feedback. "
-        "RULES selects jobs. REPO_RULES sets feedback scope for the project."))
+        "RULES selects jobs. REPO_RULES sets the lint directory and feedback scope for the project."))
     parser.add_argument("command", nargs="?", choices=["setup"])
     parser.add_argument("--jobs", help="Override rule defaults with comma-separated jobs: " + ", ".join(
         dict.fromkeys(job for name, rule in RULES.items() for job in rule.available_jobs(name))))
