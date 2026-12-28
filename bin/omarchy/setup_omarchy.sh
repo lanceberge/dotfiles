@@ -132,6 +132,7 @@ ln -sfn "$HOME/dotfiles/bin/omarchy/applications/emacs-31.desktop" "$HOME/.local
 mkdir -p "$HOME/.local/state/omarchy/toggles"
 touch "$HOME/.local/state/omarchy/toggles/screensaver-off"
 omarchy-toggle-bar on
+omarchy-dock visibility off
 rm -f "$HOME/.local/state/omarchy/toggles/hypr/single-window-aspect-ratio.conf"
 # systemctl --user disable --now emacs.service #maybe?
 
