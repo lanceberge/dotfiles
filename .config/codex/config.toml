@@ -28,3 +28,19 @@ trust_level = "trusted"
 
 [projects."/home/lance/jj-workspaces/vault-landing-page/subscriptions/.scratch/subscriptions/issues"]
 trust_level = "trusted"
+
+[projects."/home/lance/code/vault-landing-page"]
+trust_level = "trusted"
+
+[mcp_servers.grafana]
+command = "mcp-grafana"
+args = [
+  "-t", "stdio",
+  "--disable-write",
+  "--enabled-tools=search,dashboard,datasource,runpanelquery"
+]
+env_vars = ["GRAFANA_PASSWORD"]
+
+[mcp_servers.grafana.env]
+GRAFANA_URL = "http://localhost:3000"
+GRAFANA_USERNAME = "vault-grafana-mcp"
